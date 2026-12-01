@@ -1,7 +1,41 @@
+<!-- פנקס -->
+<section id="pad" class="screen">
+  <header class="pad-bar">
+    <div class="brand">פנקס</div>
+    <div class="pad-bar-btns">
+      <button id="btn-pad-manage" class="icon-btn" aria-label="ניהול לשוניות">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
+      </button>
+      <button id="btn-pad-hagigit" class="pad-pill">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="13" height="18" rx="2"/><path d="M9 8h5M9 12h5"/></svg>
+        הגיגית
+      </button>
+    </div>
+  </header>
+  <div class="pad-body">
+    <div id="pad-tabs" class="pad-tabs"></div>
+    <div id="pad-page" class="pad-page"></div>
+  </div>
+  <div class="pad-fab-wrap">
+    <button id="pad-mic" class="fab" aria-label="הקלטה ללשונית">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+    </button>
+    <div id="pad-mic-label" class="pad-mic-label"></div>
+  </div>
+  <div id="pad-sheet" class="pad-sheet hidden">
+    <div id="pad-sheet-scrim" class="pad-scrim"></div>
+    <div class="pad-sheet-panel"><div class="sh-grip"></div><div id="pad-sheet-body"></div></div>
+  </div>
+</section>
+
 <!-- מסך הבית: מגירה -->
 <section id="home" class="screen active">
   <header class="bar">
     <div class="brand">הגיגית</div>
+    <button id="btn-to-pad" class="pad-pill hidden">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="12" height="18" rx="2"/><path d="M17 6h2v4h-2M17 12h2v4h-2"/></svg>
+      פנקס
+    </button>
     <button class="icon-btn" id="btn-settings" aria-label="הגדרות">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
     </button>
@@ -226,6 +260,12 @@
       <option value="claude-haiku-5-5">Claude Haiku (מהיר וזול)</option>
     </select>
 
+    <label class="label" for="start-screen">מסך הפתיחה</label>
+    <select id="start-screen" class="card-select">
+      <option value="on">פנקס</option>
+      <option value="off">הערות (כמו קודם, בלי פנקס)</option>
+    </select>
+
     <label class="label" for="speech-mode">איך להקליט</label>
     <select id="speech-mode" class="card-select">
       <option value="keyboard">דרך המיקרופון של המקלדת (מומלץ)</option>
@@ -273,3 +313,4 @@
 </section>
 
 <div id="toast" class="toast hidden" role="status"></div>
+<div id="snack" class="snack hidden" role="status"><span id="snack-msg"></span><button id="snack-btn"></button></div>

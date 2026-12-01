@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-11-24.5';
+const WEB_VERSION = '2026-12-01.1';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -298,7 +298,7 @@ async function renderHome() {
   for (const t of ['notes', 'tasks', 'rem']) { $('tab-' + t).classList.toggle('on', tab === t); $('tab-' + t).setAttribute('aria-selected', tab === t); }
   $('list-title').textContent = tab === 'tasks' ? 'נשלח לצלול השבוע' : tab === 'rem' ? 'תזכורות' : 'השבוע';
   const draftTab = (d) => (d.route === 'tzalul' || isTaskRecording(d.transcript)) ? 'tasks' : (d.route === 'reminder' || isReminderRecording(d.transcript)) ? 'rem' : 'notes';
-  for (const d of state.drafts.filter(d => draftTab(d) === tab)) {
+  for (const d of state.drafts.filter(d => !d.pad && draftTab(d) === tab)) {
     const b = document.createElement('button');
     b.className = (tab === 'tasks' ? 'task-card' : 'note-card') + (d.error ? ' err' : '');
     const pend = tab === 'tasks' ? '⏳ נשלח לצלול…' : tab === 'rem' ? '⏳ קובע תזכורת…' : 'בעיבוד…';
@@ -439,7 +439,7 @@ async function popupLoop() {
   }
   state.rec.active = false;
   const transcript = state.rec.committed.trim();
-  if (!transcript) { show('home'); toast('לא נקלט דיבור'); return; }
+  if (!transcript) { show(afterRecScreen()); state.recPad = null; toast('לא נקלט דיבור'); return; }
   await processTranscript(transcript);
 }
 
@@ -449,13 +449,13 @@ async function stopRecording(cancel = false) {
     state.rec.active = false;
     try { Kbd.hide(); } catch { }
     const t = $('rec-input').value.trim();
-    if (cancel || !t) { show('home'); if (!cancel) toast('לא נכתב כלום'); return; }
+    if (cancel || !t) { show(afterRecScreen()); state.recPad = null; if (!cancel) toast('לא נכתב כלום'); return; }
     await processTranscript(t);
     return;
   }
   if (!state.rec.active && !cancel) return;
   state.rec.active = false;
-  if (cancel) { try { await Dict.cancel(); } catch { } show('home'); return; }
+  if (cancel) { try { await Dict.cancel(); } catch { } show(afterRecScreen()); state.recPad = null; return; }
   $('rec-status').textContent = 'מסיים…';
   const done = new Promise(r => { doneResolver = r; setTimeout(r, 3500); });
   try { await Dict.stop(); } catch { }
@@ -463,7 +463,7 @@ async function stopRecording(cancel = false) {
   if (state.rec.partial) { state.rec.committed = (state.rec.committed + ' ' + state.rec.partial).trim(); state.rec.partial = ''; }
   const transcript = state.rec.committed.trim();
   if (!transcript) {
-    show('home');
+    show(afterRecScreen()); state.recPad = null;
     const ERRM = { 7: 'לא זוהו מילים', 6: 'לא נשמע דיבור', 12: 'השפה עברית לא נתמכת במנוע', 13: 'עברית לא זמינה במנוע', 9: 'אין הרשאת מיקרופון', 2: 'אין חיבור רשת', 3: 'בעיית שמע', 5: 'שגיאת לקוח' };
     toast('לא נקלט דיבור' + (state.rec.lastErr ? ' — ' + (ERRM[state.rec.lastErr] || 'קוד ' + state.rec.lastErr) : '') + (state.rec.service ? ' · מנוע: ' + state.rec.service : ''), 9000);
     return;
@@ -474,9 +474,12 @@ async function stopRecording(cancel = false) {
 /** אחרי "סיום": שומרים מיד וחוזרים — העריכה ב-Claude רצה ברקע, בלי שום פעולה מצדך. */
 async function processTranscript(transcript) {
   const d = { id: stamp(), created: new Date().toISOString(), transcript, proposal: null, error: null };
+  const toPad = state.recPad; state.recPad = null;
+  if (toPad) d.pad = toPad;
   try { await saveDraft(d); }
-  catch (e) { toast('לא הצלחתי לשמור: ' + e.message, 5000); show('home'); return; }
+  catch (e) { toast('לא הצלחתי לשמור: ' + e.message, 5000); show(toPad ? 'pad' : 'home'); return; }
   state.drafts.unshift(d);
+  if (toPad) { toast(`נשמר ✓ — נכנס ל״${toPad}״`, 2000); show('pad'); renderPad(false); processPending(); return; }
   toast(isTaskRecording(transcript) ? 'נשמר ✓ — נשלח לצלול בעוד רגע' : isReminderRecording(transcript) ? 'נשמר ✓ — קובע תזכורת…' : 'נשמר ✓ — ייכנס לכספת בעוד רגע', 2200);
   await renderHome().catch(() => { });
   show('home');
@@ -484,6 +487,362 @@ async function processTranscript(transcript) {
   processPending();
 }
 
+
+/* ===================== פנקס ===================== */
+/* כל לשונית = קובץ רשימת סימון ב-_הגיגית/פנקס. הקלטה מתוך לשונית נכנסת אליה (לפי מיקום בלבד). */
+const PAD_DIR = '_הגיגית/פנקס';
+const PAD_COLORS = {
+  orange: { name: 'כתום', bg: '#FCE9D7', ink: '#7A3E0C', line: '#F3D9BF', box: '#C9A783', dot: '#F2B27A' },
+  green: { name: 'ירוק', bg: '#D9ECE6', ink: '#1F5A4D', line: '#BFDDD3', box: '#7FA99C', dot: '#7FBFAE' },
+  blue: { name: 'כחול', bg: '#DCE7F8', ink: '#1D4F92', line: '#C9D9F2', box: '#8DA8D3', dot: '#8DB1E8' },
+  purple: { name: 'סגול', bg: '#ECE5F6', ink: '#4B2A6B', line: '#DCCFEE', box: '#A893C6', dot: '#B9A3DB' },
+  pink: { name: 'ורוד', bg: '#F9E1E7', ink: '#8A2846', line: '#F0C9D3', box: '#CF94A5', dot: '#E9A3B5' },
+  gray: { name: 'אפור', bg: '#E9ECF0', ink: '#3E444B', line: '#D5DAE1', box: '#9AA3AE', dot: '#B5BCC6' },
+};
+const PAD_DEFAULTS = [['הדרכה', 'orange'], ['משפחה', 'green'], ['רעיונות עבודה', 'blue']];
+const PAD_ITEM = /^\s*[-*]\s+\[( |x|X)\]\s+(.*?)\s*(?:<!--\s*(.*?)\s*-->)?\s*$/;
+const padS = { tabs: [], cur: null, undo: null, sendTimer: null };
+
+function padEnabled() { return state.padHome !== 'off'; }
+function padPath(name) { return `${PAD_DIR}/${name}.md`; }
+
+function parsePad(content, name) {
+  const tab = { name, color: 'blue', order: 99, items: [], other: [] };
+  let body = content || '';
+  const fm = body.match(/^---\n([\s\S]*?)\n---\n?/);
+  if (fm) {
+    const c = fm[1].match(/צבע:\s*(\w+)/); if (c && PAD_COLORS[c[1]]) tab.color = c[1];
+    const o = fm[1].match(/סדר:\s*(\d+)/); if (o) tab.order = +o[1];
+    body = body.slice(fm[0].length);
+  }
+  for (const line of body.split('\n')) {
+    const m = line.match(PAD_ITEM);
+    if (m) {
+      const meta = m[3] || '';
+      tab.items.push({ text: m[2].trim(), done: m[1] !== ' ', added: (meta.match(/נוסף\s+([\d-]+)/) || [])[1] || '', doneAt: (meta.match(/טופל\s+([\d-]+)/) || [])[1] || '' });
+    } else if (line.trim()) tab.other.push(line);
+  }
+  return tab;
+}
+
+function serializePad(tab) {
+  const items = [...tab.items.filter(i => !i.done), ...tab.items.filter(i => i.done)];
+  const lines = items.map(i => `- [${i.done ? 'x' : ' '}] ${i.text.replace(/\n+/g, ' ')} <!-- ${[i.added ? 'נוסף ' + i.added : '', i.done && i.doneAt ? 'טופל ' + i.doneAt : ''].filter(Boolean).join(' · ')} -->`.replace(' <!--  -->', ''));
+  return `---\nצבע: ${tab.color}\nסדר: ${tab.order}\n---\n${lines.join('\n')}${lines.length ? '\n' : ''}${tab.other.length ? '\n' + tab.other.join('\n') + '\n' : ''}`;
+}
+
+async function padLoad() {
+  let files = (await listNotes(PAD_DIR)).filter(f => f.path.startsWith(PAD_DIR + '/') && f.path.split('/').length === 3);
+  if (!files.length && !(await getPref('padInit'))) {
+    let k = 1;
+    for (const [name, color] of PAD_DEFAULTS) await writeNote(padPath(name), serializePad({ name, color, order: k++, items: [], other: [] }));
+    await setPref('padInit', '1');
+    files = (await listNotes(PAD_DIR)).filter(f => f.path.split('/').length === 3);
+  }
+  const week = isoDate(new Date(Date.now() - 7 * 864e5));
+  const tabs = [];
+  for (const f of files) {
+    const name = f.path.split('/').pop().replace(/\.md$/i, '');
+    const content = await readNote(f.path);
+    const tab = parsePad(content, name);
+    const before = tab.items.length;
+    tab.items = tab.items.filter(i => !(i.done && i.doneAt && i.doneAt < week));
+    if (tab.items.length !== before) await writeNote(f.path, serializePad(tab)).catch(() => { });
+    tabs.push(tab);
+  }
+  tabs.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'he'));
+  padS.tabs = tabs;
+  if (!padS.cur || !tabs.some(t => t.name === padS.cur)) {
+    const last = await getPref('padTab');
+    padS.cur = tabs.some(t => t.name === last) ? last : (tabs[0] ? tabs[0].name : null);
+  }
+  return tabs;
+}
+
+/** שינוי בטוח: קורא את הקובץ מחדש (אולי נערך באובסידיאן), משנה, וכותב. */
+async function padMutate(name, fn) {
+  const tab = parsePad(await readNote(padPath(name)), name);
+  const r = await fn(tab);
+  await writeNote(padPath(name), serializePad(tab));
+  return r;
+}
+const sameItem = (a, b) => a.text === b.text && a.done === b.done;
+
+const PAD_PROMPT = `אתה מכניס הקלטה קולית לרשימה בפנקס אישי (לשונית בשם שתקבל).
+החזר JSON בלבד: {"items":["",""]}
+- כל דבר נפרד שהמשתמש אמר = פריט נפרד. אם אמר דבר אחד — פריט אחד.
+- עריכה קלה בלבד: תקן שגיאות זיהוי דיבור, הסר מילות מילוי וחזרות, פסק. שמור על הניסוח שלו, בלי להוסיף ובלי לקצר תוכן.
+- פריט קצר וסריק, כמו שורה ברשימה. אל תהפוך לפרוזה.`;
+
+async function padSplit(transcript, tabName) {
+  if (!state.apiKey) throw new Error('חסר מפתח API — הוסף אותו בהגדרות');
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': state.apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: state.model, max_tokens: 1500, system: PAD_PROMPT, messages: [{ role: 'user', content: `הלשונית: ${tabName}\n${await personalContext()}\nההקלטה:\n"""\n${transcript}\n"""` }] }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(res.status === 401 ? 'המפתח לא תקין או שפג תוקפו' : 'שגיאה מ-Claude: ' + (data?.error?.message || res.status));
+  const txt = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+  const m = txt.match(/\{[\s\S]*\}/);
+  const items = (m ? JSON.parse(m[0]).items : null) || [];
+  const clean = items.map(s => String(s || '').trim()).filter(Boolean);
+  return clean.length ? clean : [transcript.trim()];
+}
+
+async function padAddDraft(d) {
+  const texts = await padSplit(d.transcript, d.pad);
+  const today = isoDate();
+  await padMutate(d.pad, (tab) => { for (const t of texts) tab.items.push({ text: t, done: false, added: today, doneAt: '' }); });
+  return texts.length;
+}
+
+/* ---------- תצוגה ---------- */
+const PAD_MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
+const PAD_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L19 7"/></svg>';
+
+let padGen = 0;
+async function renderPad(reload = true) {
+  const gen = ++padGen;
+  if (!(await vaultReady())) { $('pad-page').innerHTML = '<div class="pad-empty">כדי להתחיל, בחר את תיקיית הכספת בהגדרות.</div>'; return; }
+  if (reload) { try { await padLoad(); } catch (e) { toast('הפנקס: ' + e.message, 4000); } }
+  if (gen !== padGen) return;
+  const tabsBox = $('pad-tabs'); tabsBox.innerHTML = '';
+  for (const t of padS.tabs) {
+    const c = PAD_COLORS[t.color] || PAD_COLORS.blue;
+    const b = document.createElement('button');
+    b.className = 'pad-tab' + (t.name === padS.cur ? ' on' : '');
+    b.style.background = c.bg; b.style.color = c.ink;
+    b.style.height = Math.max(72, Math.min(170, 34 + t.name.length * 15)) + 'px';
+    b.textContent = t.name;
+    b.setAttribute('aria-pressed', t.name === padS.cur);
+    b.onclick = () => { padS.cur = t.name; setPref('padTab', t.name).catch(() => { }); renderPad(false); };
+    tabsBox.appendChild(b);
+  }
+  const add = document.createElement('button'); add.className = 'pad-tab pad-tab-add'; add.setAttribute('aria-label', 'לשונית חדשה');
+  add.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+  add.onclick = () => padTabEditor(null);
+  tabsBox.appendChild(add);
+
+  const page = $('pad-page'); page.innerHTML = '';
+  const tab = padS.tabs.find(t => t.name === padS.cur);
+  if (!tab) { page.innerHTML = '<div class="pad-empty">אין עדיין לשוניות. הוסף לשונית ב-+.</div>'; $('pad-mic-label').textContent = ''; return; }
+  const c = PAD_COLORS[tab.color] || PAD_COLORS.blue;
+  page.style.borderRightColor = c.bg;
+  const open = tab.items.filter(i => !i.done), done = tab.items.filter(i => i.done);
+  const head = document.createElement('div'); head.className = 'pad-head'; head.style.borderBottomColor = c.line;
+  head.innerHTML = `<div class="pad-title" style="color:${c.ink}">${esc(tab.name)}</div><div class="pad-count">${open.length ? (open.length === 1 ? 'פריט אחד פתוח' : open.length + ' פתוחים') : ''}</div>`;
+  page.appendChild(head);
+  const pending = (state.drafts || []).filter(d => d.pad === tab.name);
+  for (const d of pending) {
+    const r = document.createElement('button'); r.className = 'pad-item pending';
+    r.innerHTML = `<span class="pad-box" style="border-color:${c.box}"></span><span class="pad-txt">${esc(d.error ? 'עוד לא נכנס — ' + d.error + ' · הקש לניסיון חוזר' : 'נכנס לפנקס…')}<span class="pad-sub">${esc(d.transcript)}</span></span>`;
+    r.onclick = () => processPending();
+    page.appendChild(r);
+  }
+  const row = (it) => {
+    const r = document.createElement('div'); r.className = 'pad-item' + (it.done ? ' done' : ''); r.style.borderBottomColor = c.line;
+    const box = document.createElement('button'); box.className = 'pad-box'; box.setAttribute('aria-label', it.done ? 'החזרה לפתוחים' : 'סימון כטופל');
+    box.style.borderColor = c.box; if (it.done) { box.style.background = c.box; box.innerHTML = PAD_CHECK; }
+    box.onclick = () => padToggle(tab.name, it);
+    const txt = document.createElement('button'); txt.className = 'pad-txt'; txt.textContent = it.text;
+    txt.onclick = () => padItemSheet(tab, it);
+    r.append(box, txt); return r;
+  };
+  open.forEach(it => page.appendChild(row(it)));
+  if (!open.length && !pending.length) { const e = document.createElement('div'); e.className = 'pad-empty'; e.textContent = 'הלשונית ריקה. הקש על המיקרופון ודבר — זה ייכנס לכאן.'; page.appendChild(e); }
+  if (done.length) {
+    const h = document.createElement('div'); h.className = 'pad-done-h'; h.textContent = 'טופל · ' + done.length; page.appendChild(h);
+    done.forEach(it => page.appendChild(row(it)));
+  }
+  $('pad-mic').style.background = '';
+  $('pad-mic-label').textContent = `הקלטה ל״${tab.name}״`;
+}
+
+async function padToggle(name, it) {
+  try {
+    await padMutate(name, (tab) => { const x = tab.items.find(i => sameItem(i, it)); if (x) { x.done = !x.done; x.doneAt = x.done ? isoDate() : ''; } });
+    renderPad();
+  } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+}
+
+/* ---------- גיליון תחתון ---------- */
+function openSheet(html) {
+  const s = $('pad-sheet'); $('pad-sheet-body').innerHTML = html; s.classList.remove('hidden');
+  return $('pad-sheet-body');
+}
+function closeSheet() { $('pad-sheet').classList.add('hidden'); $('pad-sheet-body').innerHTML = ''; }
+
+function padItemSheet(tab, it) {
+  const body = openSheet(`<div class="sh-preview">${esc(it.text)}</div>
+    <button class="sh-act" data-a="done">${PAD_CHECK}${it.done ? 'החזרה לפתוחים' : 'טופל'}</button>
+    <button class="sh-act" data-a="edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>עריכה</button>
+    <button class="sh-act" data-a="move"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h11M4 12h8M4 17h11M17 14l3 3-3 3"/></svg>העברה ללשונית אחרת</button>
+    <button class="sh-act primary" data-a="send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>שליחה להגיגית<span class="sh-hint">לכספת, ליומן או לצלול</span></button>
+    <button class="sh-act danger" data-a="del"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13"/></svg>מחיקה</button>`);
+  body.querySelectorAll('.sh-act').forEach(b => b.onclick = async () => {
+    const a = b.dataset.a;
+    try {
+      if (a === 'done') { closeSheet(); return padToggle(tab.name, it); }
+      if (a === 'edit') return padEditSheet(tab, it);
+      if (a === 'move') return padMoveSheet(tab, it);
+      if (a === 'send') { closeSheet(); return padSend([{ tab: tab.name, items: [it] }]); }
+      if (a === 'del') { closeSheet(); await padMutate(tab.name, (t) => { t.items = t.items.filter(i => !sameItem(i, it)); }); renderPad(); toast('נמחק'); }
+    } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+  });
+}
+
+function padEditSheet(tab, it) {
+  const body = openSheet(`<label class="label" for="pad-edit-in">עריכת פריט</label><textarea id="pad-edit-in" class="pad-edit-in" rows="4">${esc(it.text)}</textarea>
+    <div class="sh-row"><button class="btn primary" id="pad-edit-save">שמירה</button><button class="btn ghost" id="pad-edit-cancel">ביטול</button></div>`);
+  body.querySelector('#pad-edit-cancel').onclick = closeSheet;
+  body.querySelector('#pad-edit-save').onclick = async () => {
+    const v = body.querySelector('#pad-edit-in').value.trim(); if (!v) return;
+    try { await padMutate(tab.name, (t) => { const x = t.items.find(i => sameItem(i, it)); if (x) x.text = v.replace(/\n+/g, ' '); }); closeSheet(); renderPad(); }
+    catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+  };
+}
+
+function padMoveSheet(tab, it) {
+  const others = padS.tabs.filter(t => t.name !== tab.name);
+  const body = openSheet(`<div class="label">להעביר ל…</div>${others.map((t, i) => `<button class="sh-act" data-i="${i}"><span class="sh-dot" style="background:${(PAD_COLORS[t.color] || PAD_COLORS.blue).dot}"></span>${esc(t.name)}</button>`).join('') || '<div class="pad-empty">אין לשוניות אחרות.</div>'}`);
+  body.querySelectorAll('.sh-act').forEach(b => b.onclick = async () => {
+    const to = others[+b.dataset.i];
+    try {
+      await padMutate(to.name, (t) => { t.items.push({ ...it }); });
+      await padMutate(tab.name, (t) => { t.items = t.items.filter(i => !sameItem(i, it)); });
+      closeSheet(); renderPad(); toast('הועבר ל״' + to.name + '״');
+    } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+  });
+}
+
+/* ---------- שליחה להגיגית (עם ביטול) ---------- */
+async function padSend(groups) {
+  const all = groups.flatMap(g => g.items.filter(i => !i.done).map(i => ({ tab: g.tab, item: i })));
+  if (!all.length) { toast('אין פריטים פתוחים לשליחה'); return; }
+  const hold = Date.now() + 7000, ids = [];
+  let k = 0;
+  for (const { item } of all) {
+    const d = { id: stamp() + '-p' + (k++), created: new Date().toISOString(), transcript: item.text, proposal: null, error: null, from: 'pad', holdUntil: hold };
+    await saveDraft(d); ids.push(d.id);
+  }
+  for (const g of groups) await padMutate(g.tab, (t) => { t.items = t.items.filter(i => i.done || !g.items.some(x => sameItem(x, i))); });
+  padS.undo = { ids, groups };
+  renderPad();
+  snack(all.length === 1 ? 'נשלח להגיגית' : `${all.length} פריטים נשלחו להגיגית`, 'ביטול', padUndo, 6500);
+  clearTimeout(padS.sendTimer); padS.sendTimer = setTimeout(() => { padS.undo = null; processPending(); }, 7200);
+}
+
+async function padUndo() {
+  const u = padS.undo; if (!u) return; padS.undo = null; clearTimeout(padS.sendTimer);
+  for (const id of u.ids) await deleteDraft({ id }).catch(() => { });
+  for (const g of u.groups) await padMutate(g.tab, (t) => { for (const it of g.items) if (!t.items.some(i => sameItem(i, it))) t.items.push({ ...it }); }).catch(() => { });
+  renderPad(); toast('השליחה בוטלה');
+}
+
+let snackTimer = null;
+function snack(msg, actionLabel, action, ms = 6000) {
+  const s = $('snack'); $('snack-msg').textContent = msg;
+  const b = $('snack-btn'); b.textContent = actionLabel; b.onclick = () => { s.classList.add('hidden'); action(); };
+  s.classList.remove('hidden'); clearTimeout(snackTimer); snackTimer = setTimeout(() => s.classList.add('hidden'), ms);
+}
+
+/* ---------- ניהול לשוניות ---------- */
+function padManage() {
+  const body = openSheet(`<div class="sh-title"><span>הלשוניות שלי</span><button class="link-btn" id="pm-done">סיום</button></div>
+    <div id="pm-list" class="pm-list"></div>
+    <button class="pm-add" id="pm-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>לשונית חדשה</button>
+    <button class="link-btn pm-all" id="pm-all">שליחת כל הפנקס להגיגית</button>`);
+  body.querySelector('#pm-done').onclick = () => { closeSheet(); renderPad(); };
+  body.querySelector('#pm-add').onclick = () => padTabEditor(null);
+  body.querySelector('#pm-all').onclick = async () => {
+    const n = padS.tabs.reduce((s, t) => s + t.items.filter(i => !i.done).length, 0);
+    if (!n) { toast('אין פריטים פתוחים'); return; }
+    if (!confirm(`לשלוח להגיגית את כל ${n} הפריטים הפתוחים בפנקס?`)) return;
+    closeSheet(); padSend(padS.tabs.map(t => ({ tab: t.name, items: t.items })));
+  };
+  const list = body.querySelector('#pm-list');
+  const draw = () => {
+    list.innerHTML = '';
+    padS.tabs.forEach((t) => {
+      const r = document.createElement('div'); r.className = 'pm-row'; r.dataset.name = t.name;
+      r.innerHTML = `<span class="pm-handle" aria-label="גרירה לסידור"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>
+        <span class="sh-dot" style="background:${(PAD_COLORS[t.color] || PAD_COLORS.blue).dot}"></span>
+        <button class="pm-name">${esc(t.name)}</button><span class="pm-count">${t.items.filter(i => !i.done).length}</span>`;
+      r.querySelector('.pm-name').onclick = () => padTabEditor(t);
+      list.appendChild(r);
+      dragRow(r.querySelector('.pm-handle'), r, list, saveOrder);
+    });
+  };
+  const saveOrder = async () => {
+    const names = [...list.children].map(x => x.dataset.name);
+    let k = 1;
+    for (const n of names) { const t = padS.tabs.find(x => x.name === n); const o = k++; if (t && t.order !== o) { t.order = o; await padMutate(n, (tb) => { tb.order = o; }).catch(() => { }); } }
+    padS.tabs.sort((a, b) => a.order - b.order);
+  };
+  draw();
+}
+
+/** גרירה אנכית של שורה בעזרת הידית (מגע ועכבר). */
+function dragRow(handle, row, list, onDone) {
+  handle.style.touchAction = 'none';
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); handle.setPointerCapture(e.pointerId);
+    row.classList.add('dragging');
+    let lastY = e.clientY;
+    const move = (ev) => {
+      const y = ev.clientY;
+      const prev = row.previousElementSibling, next = row.nextElementSibling;
+      if (prev && y < lastY && y < prev.getBoundingClientRect().top + prev.offsetHeight / 2) { list.insertBefore(row, prev); }
+      else if (next && y > lastY && y > next.getBoundingClientRect().top + next.offsetHeight / 2) { list.insertBefore(next, row); }
+      lastY = y;
+    };
+    const up = () => { row.classList.remove('dragging'); handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); onDone(); };
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+  });
+}
+
+function padTabEditor(t) {
+  const isNew = !t;
+  let color = t ? t.color : Object.keys(PAD_COLORS)[padS.tabs.length % 6];
+  const body = openSheet(`<div class="sh-title"><span>${isNew ? 'לשונית חדשה' : 'עריכת לשונית'}</span></div>
+    <label class="label" for="pt-name">שם (מילה או שתיים)</label><input id="pt-name" value="${esc(t ? t.name : '')}" maxlength="30">
+    <div class="label">צבע</div><div class="pt-colors">${Object.entries(PAD_COLORS).map(([k, c]) => `<button class="pt-color${k === color ? ' on' : ''}" data-k="${k}" aria-label="${c.name}" style="background:${c.dot}"></button>`).join('')}</div>
+    <div class="sh-row"><button class="btn primary" id="pt-save">שמירה</button><button class="btn ghost" id="pt-cancel">ביטול</button></div>
+    ${isNew ? '' : `<button class="sh-act" id="pt-send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>שליחת כל הלשונית להגיגית</button>
+    <button class="sh-act danger" id="pt-del"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13"/></svg>מחיקת הלשונית</button>`}`);
+  body.querySelectorAll('.pt-color').forEach(b => b.onclick = () => { color = b.dataset.k; body.querySelectorAll('.pt-color').forEach(x => x.classList.toggle('on', x === b)); });
+  body.querySelector('#pt-cancel').onclick = () => padManage();
+  body.querySelector('#pt-save').onclick = async () => {
+    const name = safeName(body.querySelector('#pt-name').value).replace(/^_+/, '');
+    if (!name) { toast('חסר שם'); return; }
+    if (padS.tabs.some(x => x.name === name && x !== t)) { toast('כבר יש לשונית בשם הזה'); return; }
+    try {
+      if (isNew) {
+        await writeNote(padPath(name), serializePad({ name, color, order: padS.tabs.length + 1, items: [], other: [] }));
+        padS.cur = name; await setPref('padTab', name);
+      } else {
+        const cur = parsePad(await readNote(padPath(t.name)), t.name); cur.color = color;
+        if (name !== t.name) { await writeNote(padPath(name), serializePad(cur)); await Vault.deleteFile({ path: padPath(t.name) }); if (padS.cur === t.name) { padS.cur = name; await setPref('padTab', name); } }
+        else await writeNote(padPath(name), serializePad(cur));
+      }
+      await padLoad(); padManage(); renderPad(false);
+    } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+  };
+  if (!isNew) {
+    body.querySelector('#pt-send').onclick = () => { closeSheet(); padSend([{ tab: t.name, items: t.items }]); };
+    body.querySelector('#pt-del').onclick = async () => {
+      const n = t.items.filter(i => !i.done).length;
+      if (!confirm(n ? `בלשונית "${t.name}" יש ${n} פריטים פתוחים. למחוק אותה יחד איתם?` : `למחוק את הלשונית "${t.name}"?`)) return;
+      try { await Vault.deleteFile({ path: padPath(t.name) }); if (padS.cur === t.name) padS.cur = null; await padLoad(); padManage(); renderPad(false); toast('הלשונית נמחקה'); }
+      catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+    };
+  }
+}
+
+function openPad() { if (!padEnabled()) { renderHome(); show('home'); return; } show('pad'); renderPad(); }
+function recordToPad() { if (!padS.cur) { toast('קודם בחר או הוסף לשונית'); return; } state.recPad = padS.cur; startRecording(); }
+function afterRecScreen() { return state.recPad ? 'pad' : 'home'; }
 
 /* ===================== קליטה מהאייפד ===================== */
 const IPAD_INBOX = '_הגיגית/מהאייפד.md';
@@ -519,10 +878,15 @@ async function processPending() {
   try {
     try { const n = await pullIpadInbox(); if (n) toast(n === 1 ? 'הגיעה הקלטה מהאייפד' : `הגיעו ${n} הקלטות מהאייפד`, 2500); } catch { }
     const drafts = await loadDrafts();
-    const pending = drafts.filter(d => !d.proposal);
+    const pending = drafts.filter(d => !d.proposal && !(d.holdUntil && d.holdUntil > Date.now()));
     if (!pending.length) return;
     const map = await buildVaultMap();
     for (const d of pending) {
+      if (d.pad) {
+        try { const n = await padAddDraft(d); await deleteDraft(d); if (document.querySelector('.screen.active')?.id === 'pad') toast(n === 1 ? `נכנס ל״${d.pad}״` : `${n} פריטים נכנסו ל״${d.pad}״`, 2200); }
+        catch (e) { d.error = e.message; await saveDraft(d).catch(() => { }); }
+        continue;
+      }
       if (isReminderRecording(d.transcript)) {
         try { const r = await createReminder(d); await deleteDraft(d); await confirmReminder(r); }
         catch (e) { d.error = e.message; d.route = 'reminder'; await saveDraft(d).catch(() => { }); }
@@ -543,6 +907,7 @@ async function processPending() {
         await deleteDraft(d);
       } catch (e) { d.error = 'כתיבה לכספת: ' + e.message; await saveDraft(d).catch(() => { }); }
     }
+    if (document.querySelector('.screen.active')?.id === 'pad') { await loadDrafts(); await renderPad(); }
     if (document.querySelector('.screen.active')?.id === 'home') await renderHome();
     else { await loadDrafts(); refreshWidget(); }
   } finally { processing = false; }
@@ -705,6 +1070,7 @@ async function openSettings() {
   $('api-key').value = state.apiKey;
   $('model').value = state.model;
   $('speech-mode').value = (await getPref('inputMode')) || 'keyboard';
+  $('start-screen').value = state.padHome || 'on';
   renderDictionary();
   renderTzStatus();
   $('key-status').textContent = state.apiKey ? 'יש מפתח שמור' : '';
@@ -1532,7 +1898,13 @@ async function finishReview() {
 
 /* ---------- חיבור אירועים ---------- */
 function wire() {
-  $('btn-record').onclick = startRecording;
+  $('btn-record').onclick = () => { state.recPad = null; startRecording(); };
+  $('pad-mic').onclick = recordToPad;
+  $('btn-pad-hagigit').onclick = async () => { await renderHome(); show('home'); };
+  $('btn-pad-manage').onclick = padManage;
+  $('btn-to-pad').onclick = openPad;
+  $('pad-sheet-scrim').onclick = () => { closeSheet(); renderPad(); };
+  $('start-screen').onchange = async (ev) => { state.padHome = ev.target.value; await setPref('padHome', state.padHome); $('btn-to-pad').classList.toggle('hidden', !padEnabled()); toast(padEnabled() ? 'הגיגית תיפתח בפנקס' : 'הגיגית תיפתח במסך ההערות, כמו קודם'); };
   $('btn-rec-stop').onclick = () => stopRecording(false);
   $('btn-rec-cancel').onclick = () => stopRecording(true);
   $('btn-settings').onclick = openSettings;
@@ -1614,21 +1986,22 @@ function wire() {
   AppP.addListener('backButton', async () => {
     const active = document.querySelector('.screen.active')?.id;
     if (active === 'recording') return stopRecording(true);
-    if (active === 'home') return AppP.exitApp();
+    if (active === 'pad') { if (!$('pad-sheet').classList.contains('hidden')) { closeSheet(); renderPad(); return; } return AppP.exitApp(); }
+    if (active === 'home') { if (padEnabled()) return openPad(); return AppP.exitApp(); }
     if (active === 'draft') { await saveDraft(collectDraft()).catch(() => { }); }
     if (active === 'review') { await renderHome(); show('home'); return; }
     if (active === 'note' && nt.editing) { nt.editing = false; renderNote(); return; }
     await renderHome(); show('home');
   });
   try { Notif.addListener('localNotificationActionPerformed', (ev) => { if (ev?.notification?.extra?.action === 'review') onReviewNotif(ev.actionId); }); } catch { }
-  AppP.addListener('resume', () => { if (document.querySelector('.screen.active')?.id === 'home') renderHome(); processPending(); });
+  AppP.addListener('resume', () => { const a = document.querySelector('.screen.active')?.id; if (a === 'home') renderHome(); if (a === 'pad' && $('pad-sheet').classList.contains('hidden')) renderPad(); processPending(); });
   } catch (e) { showError('אירועי מערכת', e); }
 }
 
 function handleUrl(url) {
   if (!url) return;
-  if (url.startsWith('machberet://record')) { state.fromWidget = true; startRecording(); }
-  else if (url.startsWith('machberet://drawer')) { renderHome(); show('home'); }
+  if (url.startsWith('machberet://record')) { state.fromWidget = true; state.recPad = null; startRecording(); }
+  else if (url.startsWith('machberet://pad') || url.startsWith('machberet://drawer')) { openPad(); }
 }
 
 function showError(where, e) {
@@ -1658,7 +2031,10 @@ async function init() {
       if (n) toast(n === 1 ? 'הערה אחת הועברה מהגינה לזמני' : `${n} הערות הועברו מהגינה לזמני`, 4000);
     }
   } catch { }
+  try { state.padHome = (await getPref('padHome')) || 'on'; } catch { state.padHome = 'on'; }
   try { await withTimeout(renderHome(), 8000, 'מסך הבית'); } catch (e) { showError('מסך הבית', e); }
+  $('btn-to-pad').classList.toggle('hidden', !padEnabled());
+  if (padEnabled()) { show('pad'); renderPad().catch(e => showError('פנקס', e)); }
   setupReminders().catch(() => { });
   processPending();
   try { const l = await withTimeout(AppP.getLaunchUrl(), 3000, 'קישור'); if (l && l.url) handleUrl(l.url); } catch { }
