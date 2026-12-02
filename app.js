@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-02.2';
+const WEB_VERSION = '2026-12-02.3';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -616,7 +616,7 @@ async function renderPad(reload = true) {
   page.style.borderRightColor = c.bg;
   const open = tab.items.filter(i => !i.done), done = tab.items.filter(i => i.done);
   const head = document.createElement('div'); head.className = 'pad-head'; head.style.borderBottomColor = c.line;
-  head.innerHTML = `<div class="pad-title" style="color:${c.ink}">${esc(tab.name)}</div><div class="pad-count">${open.length ? (open.length === 1 ? 'פריט אחד פתוח' : open.length + ' פתוחים') : ''}</div>`;
+  head.innerHTML = `<div class="pad-title" style="color:${c.ink}">${esc(tab.name)}</div><div class="pad-count">${open.length ? (open.length === 1 ? 'פריט אחד' : open.length + ' פריטים') : ''}</div>`;
   page.appendChild(head);
   const pending = (state.drafts || []).filter(d => d.pad === tab.name);
   for (const d of pending) {
@@ -626,20 +626,15 @@ async function renderPad(reload = true) {
     page.appendChild(r);
   }
   const row = (it) => {
-    const r = document.createElement('div'); r.className = 'pad-item' + (it.done ? ' done' : ''); r.style.borderBottomColor = c.line;
-    const box = document.createElement('button'); box.className = 'pad-box'; box.setAttribute('aria-label', it.done ? 'החזרה לפתוחים' : 'סימון כטופל');
-    box.style.borderColor = c.box; if (it.done) { box.style.background = c.box; box.innerHTML = PAD_CHECK; }
-    box.onclick = () => padToggle(tab.name, it);
-    const txt = document.createElement('button'); txt.className = 'pad-txt'; txt.textContent = it.text;
-    txt.onclick = () => padItemSheet(tab, it);
-    r.append(box, txt); return r;
+    const r = document.createElement('div'); r.className = 'pad-item'; r.style.borderBottomColor = c.line;
+    const txt = document.createElement('div'); txt.className = 'pad-txt'; txt.textContent = it.text;
+    r.appendChild(txt);
+    swipeItem(r, () => padItemSheet(tab, it), () => padDelete(tab.name, it));
+    return r;
   };
   open.forEach(it => page.appendChild(row(it)));
   if (!open.length && !pending.length) { const e = document.createElement('div'); e.className = 'pad-empty'; e.textContent = 'הלשונית ריקה. הקש על המיקרופון ודבר — זה ייכנס לכאן.'; page.appendChild(e); }
-  if (done.length) {
-    const h = document.createElement('div'); h.className = 'pad-done-h'; h.textContent = 'טופל · ' + done.length; page.appendChild(h);
-    done.forEach(it => page.appendChild(row(it)));
-  }
+  if (open.length) { const h = document.createElement('div'); h.className = 'pad-hint'; h.textContent = 'החלקה הצידה מוחקת · הקשה פותחת אפשרויות'; page.appendChild(h); }
   $('pad-mic').style.background = '';
   $('pad-mic-label').textContent = `הקלטה ל״${tab.name}״`;
 }
@@ -660,7 +655,6 @@ function closeSheet() { $('pad-sheet').classList.add('hidden'); $('pad-sheet-bod
 
 function padItemSheet(tab, it) {
   const body = openSheet(`<div class="sh-preview">${esc(it.text)}</div>
-    <button class="sh-act" data-a="done">${PAD_CHECK}${it.done ? 'החזרה לפתוחים' : 'טופל'}</button>
     <button class="sh-act" data-a="edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>עריכה</button>
     <button class="sh-act" data-a="move"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h11M4 12h8M4 17h11M17 14l3 3-3 3"/></svg>העברה ללשונית אחרת</button>
     <button class="sh-act primary" data-a="send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>שליחה להגיגית<span class="sh-hint">לכספת, ליומן או לצלול</span></button>
@@ -672,7 +666,7 @@ function padItemSheet(tab, it) {
       if (a === 'edit') return padEditSheet(tab, it);
       if (a === 'move') return padMoveSheet(tab, it);
       if (a === 'send') { closeSheet(); return padSend([{ tab: tab.name, items: [it] }]); }
-      if (a === 'del') { closeSheet(); await padMutate(tab.name, (t) => { t.items = t.items.filter(i => !sameItem(i, it)); }); renderPad(); toast('נמחק'); }
+      if (a === 'del') { closeSheet(); return padDelete(tab.name, it); }
     } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
   });
 }
@@ -699,6 +693,37 @@ function padMoveSheet(tab, it) {
       closeSheet(); renderPad(); toast('הועבר ל״' + to.name + '״');
     } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
   });
+}
+
+/* ---------- מחיקה בהחלקה (עם ביטול) ---------- */
+async function padDelete(name, it) {
+  try {
+    const idx = await padMutate(name, (t) => { const k = t.items.findIndex(i => sameItem(i, it)); if (k >= 0) t.items.splice(k, 1); return k; });
+    renderPad();
+    snack('נמחק', 'ביטול', async () => { await padMutate(name, (t) => { if (!t.items.some(i => sameItem(i, it))) t.items.splice(idx >= 0 ? Math.min(idx, t.items.length) : t.items.length, 0, { ...it }); }).catch(() => { }); renderPad(); }, 5000);
+  } catch (e) { toast('לא הצליח: ' + e.message, 4000); renderPad(); }
+}
+
+/** החלקה אופקית על פריט: מעבר לסף — מחיקה; הקשה קצרה — פתיחת אפשרויות. גלילה אנכית נשארת רגילה. */
+function swipeItem(el, onTap, onSwipe) {
+  el.style.touchAction = 'pan-y';
+  let x0 = 0, y0 = 0, dx = 0, mode = null, id = null;
+  el.addEventListener('pointerdown', (e) => { x0 = e.clientX; y0 = e.clientY; dx = 0; mode = null; id = e.pointerId; el.style.transition = 'none'; });
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!mode) { if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my)) { mode = 'swipe'; try { el.setPointerCapture(id); } catch { } } else if (Math.abs(my) > 10) mode = 'scroll'; }
+    if (mode === 'swipe') { dx = mx; el.style.transform = `translateX(${dx}px)`; el.style.opacity = String(Math.max(0.25, 1 - Math.abs(dx) / 260)); }
+  });
+  const end = (e) => {
+    if (e.pointerId !== id) return; id = null;
+    if (mode === 'swipe') {
+      if (Math.abs(dx) > 90) { el.style.transition = 'transform .18s, opacity .18s'; el.style.transform = `translateX(${dx > 0 ? 420 : -420}px)`; el.style.opacity = '0'; setTimeout(onSwipe, 170); }
+      else { el.style.transition = 'transform .18s, opacity .18s'; el.style.transform = ''; el.style.opacity = ''; }
+    } else if (!mode && e.type === 'pointerup') onTap();
+    mode = null;
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
 }
 
 /* ---------- שליחה להגיגית (עם ביטול) ---------- */

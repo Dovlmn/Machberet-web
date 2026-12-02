@@ -266,11 +266,11 @@ input, select, textarea { border: 0; border-radius: 4px; }
 .pad-head { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 10px; border-bottom: 2px solid #C9D9F2; margin-bottom: 2px; }
 .pad-title { font-size: 24px; font-weight: 700; }
 .pad-count { font-size: 13px; color: #5F6670; }
-.pad-item { display: flex; align-items: flex-start; gap: 10px; padding: 11px 0; border-bottom: 1px solid #EFE7DD; width: 100%; background: transparent; border-top: 0; border-left: 0; border-right: 0; text-align: right; font-family: var(--sans); color: var(--ink); }
+.pad-item { display: flex; align-items: flex-start; gap: 10px; padding: 13px 2px; user-select: none; -webkit-user-select: none; background: #FFFDF9 !important; border-bottom: 1px solid #EFE7DD; width: 100%; background: transparent; border-top: 0; border-left: 0; border-right: 0; text-align: right; font-family: var(--sans); color: var(--ink); }
 .pad-box { width: 22px; height: 22px; border: 1.8px solid #8DA8D3; border-radius: 4px; background: transparent; flex-shrink: 0; margin-top: 2px; padding: 0; display: flex; align-items: center; justify-content: center; position: relative; }
 .pad-box::after { content: ''; position: absolute; inset: -10px; }
 .pad-box svg { width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
-.pad-txt { flex: 1; border: 0; background: transparent; text-align: right; font-family: var(--sans); font-size: 16px; line-height: 1.5; color: var(--ink); padding: 0; min-height: 26px; }
+.pad-txt { flex: 1; font-family: var(--sans); font-size: 16.5px; line-height: 1.6; color: var(--ink); min-height: 26px; }
 .pad-item.done { opacity: .45; }
 .pad-item.done .pad-txt { text-decoration: line-through; font-size: 15px; }
 .pad-item.pending .pad-txt { color: #5F6670; font-size: 14px; }
@@ -316,3 +316,5 @@ input, select, textarea { border: 0; border-radius: 4px; }
 .snack { position: fixed; bottom: calc(env(safe-area-inset-bottom) + 150px); left: 16px; right: 16px; background: #24272B; color: #fff; border-radius: 8px; padding: 6px 8px 6px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; z-index: 60; font-size: 15px; }
 .snack.hidden { display: none; }
 .snack button { height: 40px; padding: 0 14px; border: 0; background: transparent; color: #9CC2F5; font-family: var(--sans); font-size: 15px; font-weight: 500; }
+
+.pad-hint { font-size: 12px; color: #7A8088; text-align: center; padding: 18px 0 0; }
