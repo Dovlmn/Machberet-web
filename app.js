@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-02.5';
+const WEB_VERSION = '2026-12-02.7';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -628,28 +628,18 @@ async function renderPad(reload = true) {
   }
   const row = (it) => {
     const r = document.createElement('div'); r.className = 'pad-item'; r.style.borderBottomColor = c.line;
+    r._item = it;
     const txt = document.createElement('div'); txt.className = 'pad-txt'; txt.innerHTML = padMdToHtml(it.text);
     txt.addEventListener('focus', () => padEditStart(txt));
     txt.addEventListener('blur', () => { txt.contentEditable = 'false'; r.classList.remove('editing'); padEditEnd(tab.name, it, txt); });
-    const pen = document.createElement('button'); pen.className = 'pad-more'; pen.setAttribute('aria-label', 'עריכה');
-    pen.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" class="pen"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
-    pen.onclick = (ev) => {
-      ev.stopPropagation();
-      txt.contentEditable = 'true'; txt.setAttribute('role', 'textbox'); r.classList.add('editing');
-      txt.focus();
-      try { const rg = document.createRange(); rg.selectNodeContents(txt); rg.collapse(false); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(rg); } catch { }
-    };
-    const more = document.createElement('button'); more.className = 'pad-more'; more.setAttribute('aria-label', 'אפשרויות');
-    more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>';
-    more.onclick = (ev) => { ev.stopPropagation(); padItemSheet(tab, it); };
-    const tools = document.createElement('div'); tools.className = 'pad-tools'; tools.append(pen, more);
-    r.append(txt, tools);
-    swipeItem(r, () => { }, () => padDelete(tab.name, it));
+    r.appendChild(txt);
+    r.addEventListener('contextmenu', (e) => { if (txt.isContentEditable) return; e.preventDefault(); });
+    swipeItem(r, () => { }, () => padDelete(tab.name, it), () => { if (!txt.isContentEditable) padActBar(r, tab, it, txt); });
     return r;
   };
   open.forEach(it => page.appendChild(row(it)));
   if (!open.length && !pending.length) { const e = document.createElement('div'); e.className = 'pad-empty'; e.textContent = 'הלשונית ריקה. הקש על המיקרופון ודבר — זה ייכנס לכאן.'; page.appendChild(e); }
-  if (open.length) { const h = document.createElement('div'); h.className = 'pad-hint'; h.textContent = 'עיפרון — עריכה · החלקה הצידה — מחיקה'; page.appendChild(h); }
+  if (open.length) { const h = document.createElement('div'); h.className = 'pad-hint'; h.textContent = 'לחיצה ארוכה — אפשרויות · החלקה הצידה — מחיקה'; page.appendChild(h); }
   $('pad-mic').style.background = '';
   $('pad-mic-label').textContent = `הקלטה ל״${tab.name}״`;
 }
@@ -754,6 +744,47 @@ function padMoveSheet(tab, it) {
   });
 }
 
+/* ---------- פס פעולות (לחיצה ארוכה) ---------- */
+function padPlain(md) { return String(md || '').replace(/<br\s*\/?>/gi, '\n').replace(/\*\*(.+?)\*\*/g, '$1'); }
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch { }
+  try { const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch { return false; }
+}
+function padStartEdit(r, txt) {
+  if (!r.isConnected) { // המסך צויר מחדש בינתיים — מאתרים את השורה החיה של אותו פריט
+    const live = [...document.querySelectorAll('#pad-page .pad-item')].find(x => x._item && sameItem(x._item, r._item));
+    if (!live) return; r = live; txt = live.querySelector('.pad-txt');
+  }
+  txt.contentEditable = 'true'; txt.setAttribute('role', 'textbox'); r.classList.add('editing');
+  txt.focus();
+  try { const rg = document.createRange(); rg.selectNodeContents(txt); rg.collapse(false); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(rg); } catch { }
+}
+function closeActBar() { $('pad-actbar').classList.add('hidden'); document.querySelectorAll('.pad-item.selected').forEach(x => x.classList.remove('selected')); }
+function padActBar(r, tab, it, txt) {
+  closeActBar();
+  r.classList.add('selected');
+  const bar = $('pad-actbar');
+  const acts = [
+    ['edit', 'עריכה', '<path d="M4 20h4L19 9l-4-4L4 16z"/>'],
+    ['copy', 'העתקה', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>'],
+    ['move', 'ללשונית', '<path d="M4 7h11M4 12h8M4 17h11M17 14l3 3-3 3"/>'],
+    ['send', 'להגיגית', '<path d="M19 12H5M11 6l-6 6 6 6"/>'],
+    ['del', 'מחיקה', '<path d="M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13"/>'],
+  ];
+  $('pad-actbar-row').innerHTML = acts.map(([k, l, ic]) => `<button data-a="${k}" class="${k === 'del' ? 'danger' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg><span>${l}</span></button>`).join('');
+  bar.classList.remove('hidden');
+  const row = $('pad-actbar-row'), rc = r.getBoundingClientRect(), h = row.offsetHeight || 64;
+  row.style.top = (rc.top - h - 8 < 70 ? rc.bottom + 8 : rc.top - h - 8) + 'px';
+  $('pad-actbar-row').querySelectorAll('button').forEach(b => b.onclick = async () => {
+    const a = b.dataset.a; closeActBar();
+    if (a === 'edit') return padStartEdit(r, txt);
+    if (a === 'copy') { toast(await copyText(padPlain(it.text)) ? 'הועתק' : 'ההעתקה לא הצליחה'); return; }
+    if (a === 'move') return padMoveSheet(tab, it);
+    if (a === 'send') return padSend([{ tab: tab.name, items: [it] }]);
+    if (a === 'del') return padDelete(tab.name, it);
+  });
+}
+
 /* ---------- מחיקה בהחלקה (עם ביטול) ---------- */
 async function padDelete(name, it) {
   try {
@@ -764,18 +795,23 @@ async function padDelete(name, it) {
 }
 
 /** החלקה אופקית על פריט: מעבר לסף — מחיקה; הקשה קצרה — פתיחת אפשרויות. גלילה אנכית נשארת רגילה. */
-function swipeItem(el, onTap, onSwipe) {
+function swipeItem(el, onTap, onSwipe, onLong) {
   el.style.touchAction = 'pan-y';
-  let x0 = 0, y0 = 0, dx = 0, mode = null, id = null;
-  el.addEventListener('pointerdown', (e) => { x0 = e.clientX; y0 = e.clientY; dx = 0; mode = null; id = e.pointerId; el.style.transition = 'none'; });
+  let x0 = 0, y0 = 0, dx = 0, mode = null, id = null, lp = null;
+  el.addEventListener('pointerdown', (e) => {
+    if (el.querySelector('[contenteditable="true"]')) return;
+    x0 = e.clientX; y0 = e.clientY; dx = 0; mode = null; id = e.pointerId; el.style.transition = 'none';
+    clearTimeout(lp); lp = setTimeout(() => { if (!mode && id !== null) { mode = 'long'; el.classList.add('pressed'); setTimeout(() => el.classList.remove('pressed'), 180); onLong && onLong(); } }, 480);
+  });
   el.addEventListener('pointermove', (e) => {
     if (e.pointerId !== id) return;
     const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!mode && (Math.abs(mx) > 10 || Math.abs(my) > 10)) clearTimeout(lp);
     if (!mode) { if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my)) { mode = 'swipe'; try { el.setPointerCapture(id); } catch { } } else if (Math.abs(my) > 10) mode = 'scroll'; }
     if (mode === 'swipe') { dx = mx; el.style.transform = `translateX(${dx}px)`; el.style.opacity = String(Math.max(0.25, 1 - Math.abs(dx) / 260)); }
   });
   const end = (e) => {
-    if (e.pointerId !== id) return; id = null;
+    if (e.pointerId !== id) return; id = null; clearTimeout(lp);
     if (mode === 'swipe') {
       if (Math.abs(dx) > 90) { el.style.transition = 'transform .18s, opacity .18s'; el.style.transform = `translateX(${dx > 0 ? 420 : -420}px)`; el.style.opacity = '0'; setTimeout(onSwipe, 170); }
       else { el.style.transition = 'transform .18s, opacity .18s'; el.style.transform = ''; el.style.opacity = ''; }
@@ -1969,6 +2005,7 @@ async function finishReview() {
 function wire() {
   $('btn-record').onclick = () => { state.recPad = null; startRecording(); };
   $('pad-mic').onclick = recordToPad;
+  $('pad-actbar-scrim').addEventListener('pointerdown', (e) => { e.preventDefault(); closeActBar(); });
   for (const b of document.querySelectorAll('#pad-fmt button')) b.addEventListener('pointerdown', (e) => e.preventDefault());
   $('fmt-bold').onclick = () => { try { document.execCommand('bold'); } catch { } };
   $('fmt-done').onclick = () => { if (document.activeElement) document.activeElement.blur(); };
