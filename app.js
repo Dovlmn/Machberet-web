@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-02.8';
+const WEB_VERSION = '2026-12-02.9';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -634,15 +634,29 @@ async function renderPad(reload = true) {
   const row = (it) => {
     const r = document.createElement('div'); r.className = 'pad-item'; r.style.borderBottomColor = c.line;
     r._item = it;
-    const txt = document.createElement('div'); txt.className = 'pad-txt'; txt.innerHTML = padMdToHtml(it.text);
+    const txt = document.createElement('div'); txt.className = 'pad-txt' + (padOpenSet.has(it.text) ? '' : ' clamp'); txt.innerHTML = padMdToHtml(it.text);
     txt.addEventListener('focus', () => padEditStart(txt));
-    txt.addEventListener('blur', () => { txt.contentEditable = 'false'; r.classList.remove('editing'); padEditEnd(tab.name, it, txt); });
-    r.appendChild(txt);
+    txt.addEventListener('blur', () => { txt.contentEditable = 'false'; r.classList.remove('editing'); if (!padOpenSet.has(it.text)) txt.classList.add('clamp'); padEditEnd(tab.name, it, txt).then(() => r._fit && r._fit()); });
+    const body = document.createElement('div'); body.className = 'pad-body-txt';
+    const moreBtn = document.createElement('button'); moreBtn.className = 'pad-readmore hidden';
+    moreBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      if (padOpenSet.has(it.text)) { padOpenSet.delete(it.text); txt.classList.add('clamp'); moreBtn.textContent = 'המשך קריאה'; }
+      else { padOpenSet.add(it.text); txt.classList.remove('clamp'); moreBtn.textContent = 'הצג פחות'; }
+    };
+    moreBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    body.append(txt, moreBtn); r.appendChild(body);
+    r._fit = () => {
+      const long = txt.classList.contains('clamp') ? txt.scrollHeight > txt.clientHeight + 2 : padOpenSet.has(it.text);
+      moreBtn.classList.toggle('hidden', !long);
+      moreBtn.textContent = padOpenSet.has(it.text) ? 'הצג פחות' : 'המשך קריאה';
+    };
     r.addEventListener('contextmenu', (e) => { if (txt.isContentEditable) return; e.preventDefault(); });
     swipeItem(r, () => { }, () => padDelete(tab.name, it), () => { if (!txt.isContentEditable) padActBar(r, tab, it, txt); });
     return r;
   };
   open.forEach(it => page.appendChild(row(it)));
+  requestAnimationFrame(() => page.querySelectorAll('.pad-item').forEach(r => r._fit && r._fit()));
   if (!open.length && !pending.length) { const e = document.createElement('div'); e.className = 'pad-empty'; e.textContent = 'הלשונית ריקה. הקש על המיקרופון ודבר — זה ייכנס לכאן.'; page.appendChild(e); }
   if (open.length) { const h = document.createElement('div'); h.className = 'pad-hint'; h.textContent = 'לחיצה ארוכה — אפשרויות · החלקה הצידה — מחיקה'; page.appendChild(h); }
   $('pad-mic').style.background = '';
@@ -755,12 +769,14 @@ async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; } catch { }
   try { const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch { return false; }
 }
+const padOpenSet = new Set(); // פריטים ארוכים שנפתחו לקריאה
 function padStartEdit(r, txt) {
   if (!r.isConnected) { // המסך צויר מחדש בינתיים — מאתרים את השורה החיה של אותו פריט
     const live = [...document.querySelectorAll('#pad-page .pad-item')].find(x => x._item && sameItem(x._item, r._item));
     if (!live) return; r = live; txt = live.querySelector('.pad-txt');
   }
   txt.contentEditable = 'true'; txt.setAttribute('role', 'textbox'); r.classList.add('editing');
+  txt.classList.remove('clamp'); r.querySelector('.pad-readmore')?.classList.add('hidden');
   txt.focus();
   try { const rg = document.createRange(); rg.selectNodeContents(txt); rg.collapse(false); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(rg); } catch { }
 }

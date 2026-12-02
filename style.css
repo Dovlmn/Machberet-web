@@ -356,3 +356,8 @@ input, select, textarea { border: 0; border-radius: 4px; }
 .rec-input:empty::before { content: attr(data-ph); color: #8A9099; }
 .rec-input { box-sizing: border-box; background: #fff; border-radius: 4px; padding: 10px 12px; font-size: 17px; }
 .rec-input { resize: none; }
+
+.pad-body-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.pad-body-txt .pad-txt { width: 100%; }
+.pad-txt.clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.pad-readmore { border: 0; background: transparent; color: var(--teal); font-family: var(--sans); font-size: 14px; font-weight: 500; padding: 6px 0 0; min-height: 32px; }
