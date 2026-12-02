@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-01.1';
+const WEB_VERSION = '2026-12-02.1';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -475,11 +475,15 @@ async function stopRecording(cancel = false) {
 async function processTranscript(transcript) {
   const d = { id: stamp(), created: new Date().toISOString(), transcript, proposal: null, error: null };
   const toPad = state.recPad; state.recPad = null;
-  if (toPad) d.pad = toPad;
+  if (toPad) {
+    d.pad = toPad;
+    try { await padAddDraft(d); toast(`נכנס ל״${toPad}״`, 1800); show('pad'); renderPad(); return; }
+    catch { /* הכספת לא זמינה כרגע — נשמר כטיוטה וייכנס אחר כך */ }
+  }
   try { await saveDraft(d); }
   catch (e) { toast('לא הצלחתי לשמור: ' + e.message, 5000); show(toPad ? 'pad' : 'home'); return; }
   state.drafts.unshift(d);
-  if (toPad) { toast(`נשמר ✓ — נכנס ל״${toPad}״`, 2000); show('pad'); renderPad(false); processPending(); return; }
+  if (toPad) { toast('נשמר — ייכנס לפנקס כשהכספת תהיה זמינה', 2500); show('pad'); renderPad(false); return; }
   toast(isTaskRecording(transcript) ? 'נשמר ✓ — נשלח לצלול בעוד רגע' : isReminderRecording(transcript) ? 'נשמר ✓ — קובע תזכורת…' : 'נשמר ✓ — ייכנס לכספת בעוד רגע', 2200);
   await renderHome().catch(() => { });
   show('home');
@@ -568,30 +572,9 @@ async function padMutate(name, fn) {
 }
 const sameItem = (a, b) => a.text === b.text && a.done === b.done;
 
-const PAD_PROMPT = `אתה מכניס הקלטה קולית לרשימה בפנקס אישי (לשונית בשם שתקבל).
-החזר JSON בלבד: {"items":["",""]}
-- כל דבר נפרד שהמשתמש אמר = פריט נפרד. אם אמר דבר אחד — פריט אחד.
-- עריכה קלה בלבד: תקן שגיאות זיהוי דיבור, הסר מילות מילוי וחזרות, פסק. שמור על הניסוח שלו, בלי להוסיף ובלי לקצר תוכן.
-- פריט קצר וסריק, כמו שורה ברשימה. אל תהפוך לפרוזה.`;
-
-async function padSplit(transcript, tabName) {
-  if (!state.apiKey) throw new Error('חסר מפתח API — הוסף אותו בהגדרות');
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': state.apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: state.model, max_tokens: 1500, system: PAD_PROMPT, messages: [{ role: 'user', content: `הלשונית: ${tabName}\n${await personalContext()}\nההקלטה:\n"""\n${transcript}\n"""` }] }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(res.status === 401 ? 'המפתח לא תקין או שפג תוקפו' : 'שגיאה מ-Claude: ' + (data?.error?.message || res.status));
-  const txt = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
-  const m = txt.match(/\{[\s\S]*\}/);
-  const items = (m ? JSON.parse(m[0]).items : null) || [];
-  const clean = items.map(s => String(s || '').trim()).filter(Boolean);
-  return clean.length ? clean : [transcript.trim()];
-}
-
+/** הפנקס לא עובר דרך Claude: הטקסט נכנס כמו שהוא, פריט אחד להקלטה. */
 async function padAddDraft(d) {
-  const texts = await padSplit(d.transcript, d.pad);
+  const texts = [String(d.transcript || '').replace(/\s*\n\s*/g, ' ').trim()].filter(Boolean);
   const today = isoDate();
   await padMutate(d.pad, (tab) => { for (const t of texts) tab.items.push({ text: t, done: false, added: today, doneAt: '' }); });
   return texts.length;
@@ -636,7 +619,7 @@ async function renderPad(reload = true) {
   const pending = (state.drafts || []).filter(d => d.pad === tab.name);
   for (const d of pending) {
     const r = document.createElement('button'); r.className = 'pad-item pending';
-    r.innerHTML = `<span class="pad-box" style="border-color:${c.box}"></span><span class="pad-txt">${esc(d.error ? 'עוד לא נכנס — ' + d.error + ' · הקש לניסיון חוזר' : 'נכנס לפנקס…')}<span class="pad-sub">${esc(d.transcript)}</span></span>`;
+    r.innerHTML = `<span class="pad-box" style="border-color:${c.box}"></span><span class="pad-txt">${esc(d.error ? 'עוד לא נכנס — ' + d.error + ' · הקש לניסיון חוזר' : 'ממתין לכספת…')}<span class="pad-sub">${esc(d.transcript)}</span></span>`;
     r.onclick = () => processPending();
     page.appendChild(r);
   }
@@ -883,7 +866,7 @@ async function processPending() {
     const map = await buildVaultMap();
     for (const d of pending) {
       if (d.pad) {
-        try { const n = await padAddDraft(d); await deleteDraft(d); if (document.querySelector('.screen.active')?.id === 'pad') toast(n === 1 ? `נכנס ל״${d.pad}״` : `${n} פריטים נכנסו ל״${d.pad}״`, 2200); }
+        try { await padAddDraft(d); await deleteDraft(d); }
         catch (e) { d.error = e.message; await saveDraft(d).catch(() => { }); }
         continue;
       }
