@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-02.1';
+const WEB_VERSION = '2026-12-02.2';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -356,7 +356,9 @@ async function renderHome() {
 let doneResolver = null;
 
 async function startRecording() {
-  if (state.rec.active) return;
+  // הקלטה "פעילה" רק אם מסך ההקלטה באמת פתוח; אחרת זו שארית של הקלטה שנקטעה (מעבר אפליקציה, ווידג'ט) — מאפסים
+  if (state.rec.active && document.querySelector('.screen.active')?.id === 'recording') return;
+  if (state.rec.active) { try { await Dict.cancel(); } catch { } state.rec = { active: false, committed: '', partial: '' }; }
   if (!(await vaultReady())) { toast('קודם בחר את תיקיית הכספת בהגדרות'); openSettings(); return; }
   try {
     const avail = await Dict.available();
