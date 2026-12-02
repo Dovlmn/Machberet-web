@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-02.3';
+const WEB_VERSION = '2026-12-02.4';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -576,7 +576,7 @@ const sameItem = (a, b) => a.text === b.text && a.done === b.done;
 
 /** הפנקס לא עובר דרך Claude: הטקסט נכנס כמו שהוא, פריט אחד להקלטה. */
 async function padAddDraft(d) {
-  const texts = [String(d.transcript || '').replace(/\s*\n\s*/g, ' ').trim()].filter(Boolean);
+  const texts = [padFromPlain(d.transcript)].filter(Boolean);
   const today = isoDate();
   await padMutate(d.pad, (tab) => { for (const t of texts) tab.items.push({ text: t, done: false, added: today, doneAt: '' }); });
   return texts.length;
@@ -588,6 +588,7 @@ const PAD_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 
 
 let padGen = 0;
 async function renderPad(reload = true) {
+  if (padEditing && document.activeElement === padEditing) return; // לא לדרוס עריכה פתוחה
   const gen = ++padGen;
   if (!(await vaultReady())) { $('pad-page').innerHTML = '<div class="pad-empty">כדי להתחיל, בחר את תיקיית הכספת בהגדרות.</div>'; return; }
   if (reload) { try { await padLoad(); } catch (e) { toast('הפנקס: ' + e.message, 4000); } }
@@ -627,14 +628,20 @@ async function renderPad(reload = true) {
   }
   const row = (it) => {
     const r = document.createElement('div'); r.className = 'pad-item'; r.style.borderBottomColor = c.line;
-    const txt = document.createElement('div'); txt.className = 'pad-txt'; txt.textContent = it.text;
-    r.appendChild(txt);
-    swipeItem(r, () => padItemSheet(tab, it), () => padDelete(tab.name, it));
+    const txt = document.createElement('div'); txt.className = 'pad-txt'; txt.innerHTML = padMdToHtml(it.text);
+    txt.contentEditable = 'true'; txt.setAttribute('role', 'textbox'); txt.setAttribute('aria-multiline', 'true');
+    txt.addEventListener('focus', () => padEditStart(txt));
+    txt.addEventListener('blur', () => padEditEnd(tab.name, it, txt));
+    const more = document.createElement('button'); more.className = 'pad-more'; more.setAttribute('aria-label', 'אפשרויות');
+    more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>';
+    more.onclick = (ev) => { ev.stopPropagation(); padItemSheet(tab, it); };
+    r.append(txt, more);
+    swipeItem(r, () => { }, () => padDelete(tab.name, it));
     return r;
   };
   open.forEach(it => page.appendChild(row(it)));
   if (!open.length && !pending.length) { const e = document.createElement('div'); e.className = 'pad-empty'; e.textContent = 'הלשונית ריקה. הקש על המיקרופון ודבר — זה ייכנס לכאן.'; page.appendChild(e); }
-  if (open.length) { const h = document.createElement('div'); h.className = 'pad-hint'; h.textContent = 'החלקה הצידה מוחקת · הקשה פותחת אפשרויות'; page.appendChild(h); }
+  if (open.length) { const h = document.createElement('div'); h.className = 'pad-hint'; h.textContent = 'הקשה על טקסט — עריכה · החלקה הצידה — מחיקה'; page.appendChild(h); }
   $('pad-mic').style.background = '';
   $('pad-mic-label').textContent = `הקלטה ל״${tab.name}״`;
 }
@@ -655,7 +662,6 @@ function closeSheet() { $('pad-sheet').classList.add('hidden'); $('pad-sheet-bod
 
 function padItemSheet(tab, it) {
   const body = openSheet(`<div class="sh-preview">${esc(it.text)}</div>
-    <button class="sh-act" data-a="edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>עריכה</button>
     <button class="sh-act" data-a="move"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h11M4 12h8M4 17h11M17 14l3 3-3 3"/></svg>העברה ללשונית אחרת</button>
     <button class="sh-act primary" data-a="send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>שליחה להגיגית<span class="sh-hint">לכספת, ליומן או לצלול</span></button>
     <button class="sh-act danger" data-a="del"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13"/></svg>מחיקה</button>`);
@@ -669,6 +675,51 @@ function padItemSheet(tab, it) {
       if (a === 'del') { closeSheet(); return padDelete(tab.name, it); }
     } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
   });
+}
+
+/* ---------- עיצוב: **מודגש** ומעבר שורה (<br>) בתוך פריט ---------- */
+function padMdToHtml(md) {
+  return esc(md).replace(/&lt;br\s*\/?&gt;/gi, '<br>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+}
+function padHtmlToMd(el) {
+  let out = '';
+  const walk = (n, bold) => {
+    for (const ch of n.childNodes) {
+      if (ch.nodeType === 3) { out += ch.nodeValue.replace(/\n/g, ' '); continue; }
+      if (ch.nodeType !== 1) continue;
+      const tag = ch.tagName;
+      if (tag === 'BR') { out += '<br>'; continue; }
+      const block = tag === 'DIV' || tag === 'P';
+      if (block && out && !out.endsWith('<br>')) out += '<br>';
+      const b = !bold && (tag === 'B' || tag === 'STRONG' || /bold|[6-9]00/.test(ch.style?.fontWeight || ''));
+      if (b) { const start = out.length; walk(ch, true); const inner = out.slice(start); out = out.slice(0, start) + (inner.trim() ? '**' + inner + '**' : inner); }
+      else walk(ch, bold);
+    }
+  };
+  walk(el, false);
+  return out.replace(/\u00a0/g, ' ').replace(/(<br>\s*){3,}/g, '<br><br>').replace(/^(\s*<br>)+|(<br>\s*)+$/g, '').replace(/\*\*\*\*/g, '').trim();
+}
+/** טקסט שהודבק מווטסאפ: *מודגש* → **מודגש**, שורות → <br> */
+function padFromPlain(t) {
+  return String(t || '').trim().replace(/\r/g, '').replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,:;!?)]|$)/gm, '$1**$2**').replace(/\n{3,}/g, '\n\n').replace(/\n/g, '<br>');
+}
+
+let padEditing = null;
+function padEditStart(el) {
+  padEditing = el; el.dataset.orig = el.innerHTML;
+  $('pad-fmt').classList.remove('hidden');
+  $('pad-fab-wrap').classList.add('hidden');
+}
+async function padEditEnd(name, it, el) {
+  setTimeout(() => { if (document.activeElement?.classList?.contains('pad-txt')) return; $('pad-fmt').classList.add('hidden'); $('pad-fab-wrap').classList.remove('hidden'); }, 120);
+  if (padEditing === el) padEditing = null;
+  const md = padHtmlToMd(el);
+  if (md === it.text) return;
+  if (!md) { el.innerHTML = padMdToHtml(it.text); return padDelete(name, it); }
+  try {
+    await padMutate(name, (t) => { const x = t.items.find(i => sameItem(i, it)); if (x) x.text = md; else t.items.push({ ...it, text: md }); });
+    it.text = md;
+  } catch (e) { toast('לא נשמר: ' + e.message, 4000); el.innerHTML = padMdToHtml(it.text); }
 }
 
 function padEditSheet(tab, it) {
@@ -733,7 +784,7 @@ async function padSend(groups) {
   const hold = Date.now() + 7000, ids = [];
   let k = 0;
   for (const { item } of all) {
-    const d = { id: stamp() + '-p' + (k++), created: new Date().toISOString(), transcript: item.text, proposal: null, error: null, from: 'pad', holdUntil: hold };
+    const d = { id: stamp() + '-p' + (k++), created: new Date().toISOString(), transcript: item.text.replace(/<br\s*\/?>/gi, '\n'), proposal: null, error: null, from: 'pad', holdUntil: hold };
     await saveDraft(d); ids.push(d.id);
   }
   for (const g of groups) await padMutate(g.tab, (t) => { t.items = t.items.filter(i => i.done || !g.items.some(x => sameItem(x, i))); });
@@ -1910,6 +1961,9 @@ async function finishReview() {
 function wire() {
   $('btn-record').onclick = () => { state.recPad = null; startRecording(); };
   $('pad-mic').onclick = recordToPad;
+  for (const b of document.querySelectorAll('#pad-fmt button')) b.addEventListener('pointerdown', (e) => e.preventDefault());
+  $('fmt-bold').onclick = () => { try { document.execCommand('bold'); } catch { } };
+  $('fmt-done').onclick = () => { if (document.activeElement) document.activeElement.blur(); };
   $('btn-pad-hagigit').onclick = async () => { await renderHome(); show('home'); };
   $('btn-pad-manage').onclick = padManage;
   $('btn-to-pad').onclick = openPad;
