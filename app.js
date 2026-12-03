@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-02.9';
+const WEB_VERSION = '2026-12-03.1';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -525,13 +525,25 @@ function parsePad(content, name) {
     const o = fm[1].match(/סדר:\s*(\d+)/); if (o) tab.order = +o[1];
     body = body.slice(fm[0].length);
   }
+  // גם טקסט שנכתב ידנית באובסידיאן נחשב לפריט: "- [ ] x", "- x" / "* x", או פסקה רגילה (שורות רצופות = פריט אחד, שורה ריקה מפרידה)
+  let para = null;
+  const flush = () => { if (para && para.length) tab.items.push({ text: para.join('<br>'), done: false, added: '', doneAt: '' }); para = null; };
   for (const line of body.split('\n')) {
     const m = line.match(PAD_ITEM);
     if (m) {
+      flush();
       const meta = m[3] || '';
       tab.items.push({ text: m[2].trim(), done: m[1] !== ' ', added: (meta.match(/נוסף\s+([\d-]+)/) || [])[1] || '', doneAt: (meta.match(/טופל\s+([\d-]+)/) || [])[1] || '' });
-    } else if (line.trim()) tab.other.push(line);
+      continue;
+    }
+    const t = line.trim();
+    if (!t) { flush(); continue; }
+    if (/^#{1,6}\s/.test(t) || /^(---|```|>)/.test(t)) { flush(); tab.other.push(line); continue; }
+    const bullet = t.match(/^[-*+]\s+(.*)$/) || t.match(/^\d+[.)]\s+(.*)$/);
+    if (bullet) { flush(); tab.items.push({ text: bullet[1].trim(), done: false, added: '', doneAt: '' }); continue; }
+    (para = para || []).push(t);
   }
+  flush();
   return tab;
 }
 
