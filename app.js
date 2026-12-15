@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-03.1';
+const WEB_VERSION = '2026-12-15.1';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -553,7 +553,55 @@ function serializePad(tab) {
   return `---\nצבע: ${tab.color}\nסדר: ${tab.order}\n---\n${lines.join('\n')}${lines.length ? '\n' : ''}${tab.other.length ? '\n' + tab.other.join('\n') + '\n' : ''}`;
 }
 
+/* ארגון חד-פעמי (ביקש המשתמש, 15.12): הערות שמתחילות ב"הלל"/"יוסף" יוצאות מ"הדרכה" ללשוניות משלהן;
+   ב"יוסף" כל פסקה הופכת לפריט נפרד; נוספות לשוניות "אייל" ו"איתן" (ו"קבוצה" אם חסרה); סדר: הדרכה, קבוצה, הלל, יוסף, אייל, איתן, ואחריהן השאר. */
+let padReorgP = null, padReorgDone = false;
+async function padReorgKids() {
+  if (await getPref('padReorgKids1')) return false;
+  const files = (await listNotes(PAD_DIR)).filter(f => f.path.split('/').length === 3);
+  const names = files.map(f => f.path.split('/').pop().replace(/\.md$/i, ''));
+  if (!names.includes('הדרכה')) { await setPref('padReorgKids1', 'no-tab'); return false; }
+  const kids = ['הלל', 'יוסף'];
+  const moved = { 'הלל': [], 'יוסף': [] };
+  await padMutate('הדרכה', (t) => {
+    t.items = t.items.filter(it => {
+      const first = padPlain(it.text).trim().split(/[\s:,.\-–—]+/)[0];
+      const k = kids.find(n => first === n);
+      if (k) { moved[k].push(it); return false; }
+      return true;
+    });
+  });
+  const splitParas = (md) => {
+    let parts = md.split(/(?:\s*<br>\s*){2,}/i);
+    if (parts.length === 1) parts = md.split(/\s*<br>\s*/i);
+    return parts.map(x => x.trim()).filter(x => padPlain(x).trim());
+  };
+  const colors = { 'קבוצה': 'purple', 'הלל': 'pink', 'יוסף': 'green', 'אייל': 'blue', 'איתן': 'gray' };
+  for (const name of ['קבוצה', 'הלל', 'יוסף', 'אייל', 'איתן']) {
+    const exists = names.includes(name);
+    const tab = exists ? parsePad(await readNote(padPath(name)), name) : { name, color: colors[name], order: 99, items: [], other: [] };
+    for (const it0 of (moved[name] || [])) {
+      // שורה ראשונה שהיא רק השם ("יוסף" / "יוסף:") מיותרת בלשונית שנקראת כך — מסירים
+      const it = { ...it0, text: it0.text.replace(new RegExp('^\\s*(?:\\*\\*)?' + name + '(?:\\*\\*)?\\s*[:：.\\-–—]?\\s*<br>\\s*', 'i'), '') };
+      if (name === 'יוסף') for (const para of splitParas(it.text)) tab.items.push({ text: para, done: false, added: it.added, doneAt: '' });
+      else if (padPlain(it.text).trim()) tab.items.push({ ...it });
+    }
+    await writeNote(padPath(name), serializePad(tab));
+    if (!exists) names.push(name);
+  }
+  // סדר הלשוניות
+  const first = ['הדרכה', 'קבוצה', 'הלל', 'יוסף', 'אייל', 'איתן'];
+  const rest = [];
+  for (const n of names.filter(n => !first.includes(n))) { const t = parsePad(await readNote(padPath(n)), n); rest.push(t); }
+  rest.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'he'));
+  const order = [...first, ...rest.map(t => t.name)];
+  for (let i = 0; i < order.length; i++) await padMutate(order[i], (t) => { t.order = i + 1; }).catch(() => { });
+  await setPref('padReorgKids1', new Date().toISOString());
+  return { hillel: moved['הלל'].length, yosef: moved['יוסף'].length };
+}
+
 async function padLoad() {
+  if (!padReorgDone) try { padReorgP = padReorgP || padReorgKids(); const r = await padReorgP; if (padReorgDone) { } else if ((padReorgDone = true) && r) toast(`סידרתי את הלשוניות: הלל (${r.hillel}), יוסף (${r.yosef}), ונוספו אייל ואיתן`, 4500); } catch (e) { toast('סידור הלשוניות לא הצליח: ' + e.message, 5000); }
   let files = (await listNotes(PAD_DIR)).filter(f => f.path.startsWith(PAD_DIR + '/') && f.path.split('/').length === 3);
   if (!files.length && !(await getPref('padInit'))) {
     let k = 1;
@@ -2208,7 +2256,8 @@ async function init() {
   try { state.padHome = (await getPref('padHome')) || 'on'; } catch { state.padHome = 'on'; }
   try { await withTimeout(renderHome(), 8000, 'מסך הבית'); } catch (e) { showError('מסך הבית', e); }
   $('btn-to-pad').classList.toggle('hidden', !padEnabled());
-  if (padEnabled()) { show('pad'); renderPad().catch(e => showError('פנקס', e)); }
+  // אם בינתיים נפתחה הקלטה מהווידג'ט (או מסך אחר) — לא לדרוס אותה בפנקס
+  if (padEnabled()) { if (document.querySelector('.screen.active')?.id === 'home') show('pad'); renderPad().catch(e => showError('פנקס', e)); }
   setupReminders().catch(() => { });
   processPending();
   try { const l = await withTimeout(AppP.getLaunchUrl(), 3000, 'קישור'); if (l && l.url) handleUrl(l.url); } catch { }
