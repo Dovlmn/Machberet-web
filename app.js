@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.4';
+const WEB_VERSION = '2026-12-16.5';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -1082,13 +1082,22 @@ function snack(msg, actionLabel, action, ms = 6000) {
 }
 
 /* ---------- ניהול לשוניות ---------- */
+const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13"/></svg>';
+const ICON_PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const ICON_PEN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
+const ICON_IN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6H9v12h11M4 12h9M10 9l3 3-3 3"/></svg>';
+const ICON_OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11v12H4M20 12h-9M14 9l-3 3 3 3"/></svg>';
+const ICON_GROUP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h16v6H4z"/></svg>';
+const ICON_SEND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>';
+
 function padManage() {
   const body = openSheet(`<div class="sh-title"><span>הלשוניות שלי</span><button class="link-btn" id="pm-done">סיום</button></div>
+    <div class="pm-help">הקשה על לשונית — כל האפשרויות שלה (שם, צבע, העברה, מחיקה) · ⋮⋮ — גרירה לסידור</div>
     <div id="pm-list" class="pm-list"></div>
-    <button class="pm-add" id="pm-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>לשונית חדשה</button>
+    <button class="pm-add" id="pm-add">${ICON_PLUS}לשונית ראשית חדשה</button>
     <button class="link-btn pm-all" id="pm-all">שליחת כל הפנקס להגיגית</button>`);
   body.querySelector('#pm-done').onclick = () => { closeSheet(); renderPad(); };
-  body.querySelector('#pm-add').onclick = () => padTabEditor(null);
+  body.querySelector('#pm-add').onclick = () => padTabEditor(null, '');
   body.querySelector('#pm-all').onclick = async () => {
     const n = padS.tabs.reduce((s, t) => s + t.items.filter(i => !i.done).length, 0);
     if (!n) { toast('אין פריטים פתוחים'); return; }
@@ -1109,37 +1118,184 @@ function padManage() {
   };
   const saveKids = (box) => async () => {
     let k = 1;
-    for (const r of box.children) { const t = padS.tabs.find(x => x.name === r.dataset.key); const o = k++; if (t && t.order !== o) { t.order = o; await padMutate(t.name, (tb) => { tb.order = o; }).catch(() => { }); } }
+    for (const r of box.querySelectorAll('.pm-kid')) { const t = padS.tabs.find(x => x.name === r.dataset.key); const o = k++; if (t && t.order !== o) { t.order = o; await padMutate(t.name, (tb) => { tb.order = o; }).catch(() => { }); } }
     padBuildTop();
+  };
+  const mkRow = (cls, dot, label, sub, onOpen, onDelete) => {
+    const r = document.createElement('div'); r.className = 'pm-row ' + cls;
+    r.innerHTML = `${HANDLE}<span class="sh-dot" style="background:${dot}"></span><button class="pm-name">${esc(label)}</button><span class="pm-count">${sub}</span><button class="pm-icon pm-del" aria-label="מחיקה">${ICON_TRASH}</button>`;
+    r.querySelector('.pm-name').onclick = onOpen;
+    r.querySelector('.pm-del').onclick = onDelete;
+    return r;
   };
   padBuildTop();
   for (const e of padS.top) {
     const blk = document.createElement('div'); blk.className = 'pm-block';
-    const row = document.createElement('div'); row.className = 'pm-row';
+    let row;
     if (e.type === 'group') {
       blk.dataset.group = e.name;
       const c = PAD_COLORS[(padS.groups[e.name] || {}).color] || PAD_COLORS.purple;
-      row.innerHTML = `${HANDLE}<span class="sh-dot" style="background:${c.dot}"></span><button class="pm-name pm-group">${esc(e.name)}</button><span class="pm-count">${e.children.length} תת־לשוניות</span>`;
-      row.querySelector('.pm-name').onclick = () => padGroupEditor(e.name);
+      row = mkRow('pm-grouprow', c.dot, e.name, `${e.children.length} תת־לשוניות`, () => padGroupActions(e.name), () => padDeleteGroup(e.name));
       blk.appendChild(row);
       const kids = document.createElement('div'); kids.className = 'pm-kids';
       for (const key of e.children) {
-        const r = document.createElement('div'); r.className = 'pm-row pm-kid'; r.dataset.key = key;
-        r.innerHTML = `${HANDLE}<span class="sh-dot" style="background:${c.dot}"></span><button class="pm-name">${esc(padLeaf(key))}</button><span class="pm-count">${count(key)}</span>`;
-        r.querySelector('.pm-name').onclick = () => padTabEditor(padS.tabs.find(t => t.name === key));
+        const r = mkRow('pm-kid', c.dot, padLeaf(key), count(key), () => padTabActions(key), () => padDeleteTab(key));
+        r.dataset.key = key;
         kids.appendChild(r);
         dragRow(r.querySelector('.pm-handle'), r, kids, saveKids(kids));
       }
-      blk.appendChild(kids);
+      const addKid = document.createElement('button'); addKid.className = 'pm-addkid'; addKid.innerHTML = `${ICON_PLUS}תת-לשונית חדשה ב"${esc(e.name)}"`;
+      addKid.onclick = () => padTabEditor(null, e.name);
+      blk.append(kids, addKid);
     } else {
       blk.dataset.key = e.key;
-      row.innerHTML = `${HANDLE}<span class="sh-dot" style="background:${padColorOf(e.key).dot}"></span><button class="pm-name">${esc(e.key)}</button><span class="pm-count">${count(e.key)}</span>`;
-      row.querySelector('.pm-name').onclick = () => padTabEditor(padS.tabs.find(t => t.name === e.key));
+      row = mkRow('', padColorOf(e.key).dot, e.key, count(e.key), () => padTabActions(e.key), () => padDeleteTab(e.key));
       blk.appendChild(row);
     }
     list.appendChild(blk);
     dragRow(row.querySelector('.pm-handle'), blk, list, saveTop);
   }
+}
+
+/** תפריט פעולות ברור ללשונית (רגילה או תת-לשונית). */
+function padTabActions(key) {
+  const t = padS.tabs.find(x => x.name === key); if (!t) return;
+  const g = padGroupOf(key), leaf = padLeaf(key);
+  const groups = Object.keys(padS.groups).filter(x => x !== g);
+  const acts = [['edit', ICON_PEN, 'שינוי שם וצבע']];
+  if (g) {
+    acts.push(['out', ICON_OUT, `הוצאה מ"${g}" — תהיה לשונית ראשית רגילה`]);
+    if (groups.length) acts.push(['into', ICON_IN, 'העברה ללשונית ראשית אחרת…']);
+  } else {
+    acts.push(['into', ICON_IN, 'הכנסה לתוך לשונית ראשית אחרת (כתת-לשונית)…']);
+    acts.push(['group', ICON_GROUP, 'הוספת תת-לשוניות לתוכה']);
+  }
+  acts.push(['send', ICON_SEND, 'שליחת כל הלשונית להגיגית']);
+  acts.push(['del', ICON_TRASH, 'מחיקת הלשונית']);
+  const body = openSheet(`<div class="sh-title"><span>${esc(leaf)}</span><button class="link-btn" id="pa-back">חזרה</button></div>
+    ${g ? `<div class="pm-help">תת-לשונית בתוך "${esc(g)}"</div>` : ''}
+    ${acts.map(([k, ic, l]) => `<button class="sh-act${k === 'del' ? ' danger' : ''}" data-a="${k}">${ic}${esc(l)}</button>`).join('')}`);
+  body.querySelector('#pa-back').onclick = () => padManage();
+  body.querySelectorAll('.sh-act').forEach(b => b.onclick = async () => {
+    const a = b.dataset.a;
+    try {
+      if (a === 'edit') return padTabEditor(t);
+      if (a === 'send') { closeSheet(); return padSend([{ tab: key, items: t.items }]); }
+      if (a === 'del') return padDeleteTab(key);
+      if (a === 'out') {
+        if (padS.tabs.some(x => x.name === leaf) || padS.groups[leaf]) { toast(`כבר יש לשונית ראשית בשם "${leaf}"`, 3500); return; }
+        await padMoveTab(key, leaf, (tb) => { tb.color = (padS.groups[g] || {}).color || tb.color; tb.order = padS.top.length + 1; });
+        await padCleanEmptyGroup(g);
+        await padLoad(); padManage(); renderPad(false); toast(`"${leaf}" היא עכשיו לשונית ראשית`); return;
+      }
+      if (a === 'into') return padPickGroup(key);
+      if (a === 'group') {
+        if (padS.groups[leaf]) { toast('כבר יש לשונית ראשית בשם הזה', 3500); return; }
+        await padWriteGroupMeta(leaf, { color: t.color, order: t.order });
+        await padMoveTab(key, leaf + '/כללי', (tb) => { tb.order = 1; });
+        await padLoad(); toast(`"${leaf}" יכולה עכשיו להכיל תת-לשוניות. הפריטים שהיו בה נמצאים בתת-לשונית "כללי".`, 5000);
+        return padTabEditor(null, leaf);
+      }
+    } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+  });
+}
+
+/** בחירת לשונית ראשית שאליה תיכנס הלשונית. */
+function padPickGroup(key) {
+  const g0 = padGroupOf(key), leaf = padLeaf(key);
+  const groups = Object.keys(padS.groups).filter(x => x !== g0);
+  const body = openSheet(`<div class="sh-title"><span>להכניס את "${esc(leaf)}" לתוך…</span><button class="link-btn" id="pp-back">חזרה</button></div>
+    ${groups.map((g, i) => `<button class="sh-act" data-i="${i}"><span class="sh-dot" style="background:${(PAD_COLORS[(padS.groups[g] || {}).color] || PAD_COLORS.purple).dot}"></span>${esc(g)}</button>`).join('')}
+    <button class="sh-act" data-i="new">${ICON_PLUS}לשונית ראשית חדשה…</button>
+    <input id="pp-new" class="hidden" placeholder="שם הלשונית הראשית החדשה" maxlength="30">
+    <button class="btn primary hidden" id="pp-new-ok">יצירה והכנסה</button>
+    <div class="pm-help">לשונית שיש לה תת-לשוניות משלה אי אפשר להכניס לתוך אחרת — רק לשונית רגילה.</div>`);
+  body.querySelector('#pp-back').onclick = () => padTabActions(key);
+  const go = async (g) => {
+    const nk = g + '/' + leaf;
+    if (padS.tabs.some(x => x.name === nk)) { toast(`כבר יש ב"${g}" תת-לשונית בשם "${leaf}"`, 3500); return; }
+    try {
+      await padMoveTab(key, nk, (tb) => { tb.order = padS.tabs.filter(x => padGroupOf(x.name) === g).length + 1; });
+      if (g0) await padCleanEmptyGroup(g0);
+      await padLoad(); padManage(); renderPad(false); toast(`"${leaf}" עברה לתוך "${g}"`);
+    } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+  };
+  body.querySelectorAll('.sh-act').forEach(b => b.onclick = () => {
+    if (b.dataset.i === 'new') { body.querySelector('#pp-new').classList.remove('hidden'); body.querySelector('#pp-new-ok').classList.remove('hidden'); body.querySelector('#pp-new').focus(); return; }
+    go(groups[+b.dataset.i]);
+  });
+  body.querySelector('#pp-new-ok').onclick = async () => {
+    const g = safeName(body.querySelector('#pp-new').value).replace(/^_+/, '');
+    if (!g) { toast('חסר שם'); return; }
+    if (g === leaf && !g0) { /* הלשונית עצמה הופכת לראשית — כמו "הוספת תת-לשוניות" */ }
+    if (padS.groups[g] || (padS.tabs.some(x => x.name === g) && g !== key)) { toast('כבר יש לשונית בשם הזה', 3500); return; }
+    const t = padS.tabs.find(x => x.name === key);
+    await padWriteGroupMeta(g, { color: (t && t.color) || 'purple', order: padS.top.length + 1 });
+    padS.groups[g] = { color: (t && t.color) || 'purple', order: padS.top.length + 1 };
+    go(g);
+  };
+}
+
+/** תפריט פעולות ללשונית ראשית שיש לה תת-לשוניות. */
+function padGroupActions(g) {
+  const body = openSheet(`<div class="sh-title"><span>${esc(g)}</span><button class="link-btn" id="ga-back">חזרה</button></div>
+    <div class="pm-help">לשונית ראשית עם תת-לשוניות</div>
+    <button class="sh-act" data-a="edit">${ICON_PEN}שינוי שם וצבע</button>
+    <button class="sh-act" data-a="add">${ICON_PLUS}תת-לשונית חדשה</button>
+    <button class="sh-act" data-a="split">${ICON_OUT}פירוק — כל התת-לשוניות יהפכו ללשוניות ראשיות רגילות</button>
+    <button class="sh-act danger" data-a="del">${ICON_TRASH}מחיקת "${esc(g)}" עם כל התת-לשוניות שבה</button>`);
+  body.querySelector('#ga-back').onclick = () => padManage();
+  body.querySelectorAll('.sh-act').forEach(b => b.onclick = () => {
+    const a = b.dataset.a;
+    if (a === 'edit') return padGroupEditor(g);
+    if (a === 'add') return padTabEditor(null, g);
+    if (a === 'split') return padSplitGroup(g);
+    if (a === 'del') return padDeleteGroup(g);
+  });
+}
+
+async function padDeleteTab(key) {
+  const t = padS.tabs.find(x => x.name === key); if (!t) return;
+  const n = t.items.filter(i => !i.done).length, leaf = padLeaf(key);
+  if (!confirm(n ? `בלשונית "${leaf}" יש ${n} פריטים. למחוק אותה יחד איתם?` : `למחוק את הלשונית "${leaf}"?`)) return;
+  try {
+    await Vault.deleteFile({ path: padPath(key) });
+    if (padS.cur === key) padS.cur = null;
+    await padCleanEmptyGroup(padGroupOf(key));
+    await padLoad(); padManage(); renderPad(false); toast('הלשונית נמחקה');
+  } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+}
+async function padDeleteGroup(g) {
+  const kids = padS.tabs.filter(t => padGroupOf(t.name) === g);
+  const n = kids.reduce((s, t) => s + t.items.filter(i => !i.done).length, 0);
+  if (!confirm(`למחוק את "${g}" עם ${kids.length} התת-לשוניות שבה${n ? ` ו-${n} הפריטים שבהן` : ''}? אי אפשר לבטל.`)) return;
+  try {
+    await Vault.deleteFile({ path: `${PAD_DIR}/${g}` });
+    if (padGroupOf(padS.cur) === g) padS.cur = null;
+    delete padS.groups[g];
+    await padLoad(); padManage(); renderPad(false); toast(`"${g}" נמחקה`);
+  } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+}
+async function padSplitGroup(g) {
+  const kids = padS.tabs.filter(t => padGroupOf(t.name) === g);
+  if (!confirm(`לפרק את "${g}"? התת-לשוניות שלה יישארו, כלשוניות ראשיות רגילות.`)) return;
+  const outName = (t) => padLeaf(t.name) === 'כללי' ? g : padLeaf(t.name); // "כללי" חוזרת להיות הלשונית המקורית
+  for (const t of kids) { const leaf = outName(t); if (padS.tabs.some(x => x.name === leaf) || (leaf !== g && padS.groups[leaf])) { toast(`כבר יש לשונית בשם "${leaf}" — לא פירקתי`, 4000); return; } }
+  try {
+    const color = (padS.groups[g] || {}).color || 'purple';
+    let k = padS.top.length + 1;
+    await Vault.deleteFile({ path: padGroupMetaPath(g) }).catch(() => { });
+    for (const t of kids) await padMoveTab(t.name, outName(t), (tb) => { tb.color = color; tb.order = k++; });
+    await Vault.deleteFile({ path: `${PAD_DIR}/${g}` }).catch(() => { });
+    delete padS.groups[g];
+    await padLoad(); padManage(); renderPad(false); toast(`"${g}" פורקה`);
+  } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+}
+/** לשונית ראשית שלא נשארו בה תת-לשוניות — נמחקת. */
+async function padCleanEmptyGroup(g) {
+  if (!g) return;
+  const left = (await listNotes(`${PAD_DIR}/${g}`)).filter(f => !f.path.split('/').pop().startsWith('_'));
+  if (!left.length) { await Vault.deleteFile({ path: `${PAD_DIR}/${g}` }).catch(() => { }); delete padS.groups[g]; }
 }
 
 /** גרירה אנכית של שורה בעזרת הידית (מגע ועכבר). */
@@ -1175,21 +1331,20 @@ function padTabEditor(t, presetParent) {
   const groups = Object.keys(padS.groups);
   const parent0 = t ? padGroupOf(t.name) : (presetParent ?? '');
   let color = t ? (padGroupOf(t.name) ? (padS.groups[padGroupOf(t.name)] || {}).color : t.color) : Object.keys(PAD_COLORS)[padS.top.length % 6];
-  const body = openSheet(`<div class="sh-title"><span>${isNew ? 'לשונית חדשה' : 'עריכת לשונית'}</span></div>
+  const body = openSheet(`<div class="sh-title"><span>${isNew ? (presetParent ? `תת-לשונית חדשה ב"${esc(presetParent)}"` : 'לשונית חדשה') : 'שינוי שם וצבע'}</span></div>
     <label class="label" for="pt-name">שם (מילה או שתיים)</label><input id="pt-name" value="${esc(t ? padLeaf(t.name) : '')}" maxlength="30">
     <label class="label" for="pt-parent">שייכת ל…</label>
     <select id="pt-parent" class="card-select"><option value="">ללא — לשונית ראשית</option>${groups.map(g => `<option value="${esc(g)}"${g === parent0 ? ' selected' : ''}>${esc(g)}</option>`).join('')}<option value="__new">+ לשונית ראשית חדשה…</option></select>
     <input id="pt-newgroup" class="hidden" placeholder="שם הלשונית הראשית החדשה" maxlength="30">
     <div class="label" id="pt-color-label">צבע</div><div class="pt-colors">${Object.entries(PAD_COLORS).map(([k, c]) => `<button class="pt-color${k === color ? ' on' : ''}" data-k="${k}" aria-label="${c.name}" style="background:${c.dot}"></button>`).join('')}</div>
     <div class="sh-row"><button class="btn primary" id="pt-save">שמירה</button><button class="btn ghost" id="pt-cancel">ביטול</button></div>
-    ${isNew ? '' : `<button class="sh-act" id="pt-send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>שליחת כל הלשונית להגיגית</button>
-    <button class="sh-act danger" id="pt-del"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13"/></svg>מחיקת הלשונית</button>`}`);
+`);
   const sel = body.querySelector('#pt-parent'), ng = body.querySelector('#pt-newgroup');
   const syncColorLabel = () => { body.querySelector('#pt-color-label').textContent = sel.value && sel.value !== '__new' ? `צבע (של "${sel.value}")` : 'צבע'; ng.classList.toggle('hidden', sel.value !== '__new'); };
   sel.onchange = () => { if (sel.value && sel.value !== '__new') { color = (padS.groups[sel.value] || {}).color || color; body.querySelectorAll('.pt-color').forEach(x => x.classList.toggle('on', x.dataset.k === color)); } syncColorLabel(); };
   syncColorLabel();
   body.querySelectorAll('.pt-color').forEach(b => b.onclick = () => { color = b.dataset.k; body.querySelectorAll('.pt-color').forEach(x => x.classList.toggle('on', x === b)); });
-  body.querySelector('#pt-cancel').onclick = () => padManage();
+  body.querySelector('#pt-cancel').onclick = () => t ? padTabActions(t.name) : padManage();
   body.querySelector('#pt-save').onclick = async () => {
     const name = safeName(body.querySelector('#pt-name').value).replace(/^_+/, '');
     if (!name) { toast('חסר שם'); return; }
@@ -1219,15 +1374,7 @@ function padTabEditor(t, presetParent) {
       await padLoad(); padManage(); renderPad(false);
     } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
   };
-  if (!isNew) {
-    body.querySelector('#pt-send').onclick = () => { closeSheet(); padSend([{ tab: t.name, items: t.items }]); };
-    body.querySelector('#pt-del').onclick = async () => {
-      const n = t.items.filter(i => !i.done).length;
-      if (!confirm(n ? `בלשונית "${padLeaf(t.name)}" יש ${n} פריטים פתוחים. למחוק אותה יחד איתם?` : `למחוק את הלשונית "${padLeaf(t.name)}"?`)) return;
-      try { await Vault.deleteFile({ path: padPath(t.name) }); if (padS.cur === t.name) padS.cur = null; await padLoad(); padManage(); renderPad(false); toast('הלשונית נמחקה'); }
-      catch (e) { toast('לא הצליח: ' + e.message, 4000); }
-    };
-  }
+
 }
 
 /** עריכת לשונית ראשית שיש לה תת-לשוניות: שם, צבע, הוספת תת-לשונית, פירוק. */
@@ -1239,11 +1386,9 @@ function padGroupEditor(g) {
     <label class="label" for="pg-name">שם</label><input id="pg-name" value="${esc(g)}" maxlength="30">
     <div class="label">צבע (לכל התת-לשוניות)</div><div class="pt-colors">${Object.entries(PAD_COLORS).map(([k, c]) => `<button class="pt-color${k === color ? ' on' : ''}" data-k="${k}" aria-label="${c.name}" style="background:${c.dot}"></button>`).join('')}</div>
     <div class="sh-row"><button class="btn primary" id="pg-save">שמירה</button><button class="btn ghost" id="pg-cancel">ביטול</button></div>
-    <button class="sh-act" id="pg-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>תת-לשונית חדשה</button>
-    <button class="sh-act" id="pg-split"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>פירוק — כל התת-לשוניות יהפכו ללשוניות רגילות</button>`);
+`);
   body.querySelectorAll('.pt-color').forEach(b => b.onclick = () => { color = b.dataset.k; body.querySelectorAll('.pt-color').forEach(x => x.classList.toggle('on', x === b)); });
-  body.querySelector('#pg-cancel').onclick = () => padManage();
-  body.querySelector('#pg-add').onclick = () => padTabEditor(null, g);
+  body.querySelector('#pg-cancel').onclick = () => padGroupActions(g);
   body.querySelector('#pg-save').onclick = async () => {
     const name = safeName(body.querySelector('#pg-name').value).replace(/^_+/, '');
     if (!name) { toast('חסר שם'); return; }
@@ -1256,19 +1401,6 @@ function padGroupEditor(g) {
         try { const v = localStorage.getItem('mb_padsub_' + g); if (v) localStorage.setItem('mb_padsub_' + name, name + '/' + padLeaf(v)); } catch { }
       } else if (color !== m.color) await padWriteGroupMeta(g, { color, order: m.order });
       await padLoad(); padManage(); renderPad(false);
-    } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
-  };
-  body.querySelector('#pg-split').onclick = async () => {
-    if (!confirm(`לפרק את "${g}"? התת-לשוניות שלה יישארו, כלשוניות רגילות.`)) return;
-    try {
-      let k = padS.top.length + 1;
-      for (const t of kids) {
-        const leaf = padLeaf(t.name);
-        if (padS.tabs.some(x => x.name === leaf)) { toast(`כבר יש לשונית בשם "${leaf}" — לא פירקתי`, 4000); return; }
-      }
-      for (const t of kids) await padMoveTab(t.name, padLeaf(t.name), (tb) => { tb.color = color; tb.order = k++; });
-      await Vault.deleteFile({ path: `${PAD_DIR}/${g}` }).catch(() => { });
-      await padLoad(); padManage(); renderPad(false); toast(`"${g}" פורקה`);
     } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
   };
 }
