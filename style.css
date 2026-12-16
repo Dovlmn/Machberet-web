@@ -361,3 +361,27 @@ input, select, textarea { border: 0; border-radius: 4px; }
 .pad-body-txt .pad-txt { width: 100%; }
 .pad-txt.clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .pad-readmore { border: 0; background: transparent; color: var(--teal); font-family: var(--sans); font-size: 14px; font-weight: 500; padding: 6px 0 0; min-height: 32px; }
+
+/* ===== תת-לשוניות: מחיצות קלסר ===== */
+.pad-col { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.pad-col .pad-page { flex: 1; min-height: 0; }
+.pad-page.with-divs { border-top-left-radius: 2px; }
+.pad-divs { display: flex; align-items: flex-end; height: 40px; flex-shrink: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 0 0 0 4px; position: relative; z-index: 2; margin-bottom: -1px; }
+.pad-divs::-webkit-scrollbar { display: none; }
+.pad-divs.hidden { display: none; }
+.dv { position: relative; flex: 0 0 auto; height: 30px; margin-left: -14px; border: 0; background: transparent; padding: 0; display: flex; align-items: center; font-family: var(--sans); font-size: 13px; color: var(--dv-ink); opacity: .85; white-space: nowrap; }
+.dv svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.dv svg path { fill: var(--dv-fill); stroke: var(--dv-line); stroke-width: 1; }
+.dv span { position: relative; padding: 0 18px 0 22px; }
+.dv.first { margin-right: 6px; }
+.dv.first span { padding-right: 12px; }
+.dv.on { height: 36px; opacity: 1; font-weight: 600; font-size: 13.5px; }
+.dv.on span { padding: 0 22px; }
+.dv.on.first span { padding-right: 12px; }
+.dv.on svg path { fill: #FFFDF9; stroke: #FFFDF9; }
+.dv.on::after { content: ''; position: absolute; top: 0; right: 14px; left: 22px; height: 2.5px; border-radius: 2px; background: var(--dv-accent); }
+.pad-title-wrap { display: flex; flex-direction: column; }
+.pad-crumb { font-size: 13px; opacity: .75; }
+.pm-kids { padding-right: 30px; }
+.pm-group { font-weight: 500; }
+.pm-block { background: #fff; }

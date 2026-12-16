@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.2';
+const WEB_VERSION = '2026-12-16.3';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -483,7 +483,7 @@ async function processTranscript(transcript, isMd = false) {
   const toPad = state.recPad; state.recPad = null;
   if (toPad) {
     d.pad = toPad;
-    try { await padAddDraft(d); toast(`נכנס ל״${toPad}״`, 1800); show('pad'); renderPad(); return; }
+    try { await padAddDraft(d); toast(`נכנס ל״${padLeaf(toPad)}״`, 1800); show('pad'); renderPad(); return; }
     catch { /* הכספת לא זמינה כרגע — נשמר כטיוטה וייכנס אחר כך */ }
   }
   try { await saveDraft(d); }
@@ -511,7 +511,62 @@ const PAD_COLORS = {
 };
 const PAD_DEFAULTS = [['הדרכה', 'orange'], ['משפחה', 'green'], ['רעיונות עבודה', 'blue']];
 const PAD_ITEM = /^\s*[-*]\s+\[( |x|X)\]\s+(.*?)\s*(?:<!--\s*(.*?)\s*-->)?\s*$/;
-const padS = { tabs: [], cur: null, undo: null, sendTimer: null };
+const padS = { tabs: [], groups: {}, top: [], cur: null, undo: null, sendTimer: null };
+/* לשוניות ותת-לשוניות: מפתח של לשונית = הנתיב היחסי שלה, "משפחה" או "טיפול/יוסף".
+   לשונית ראשית עם תת-לשוניות = תיקייה; הצבע והסדר שלה בקובץ _לשונית.md שבתוכה. */
+const PAD_GMETA = '_לשונית';
+const padLeaf = (key) => String(key || '').split('/').pop();
+const padGroupOf = (key) => String(key || '').includes('/') ? String(key).split('/')[0] : null;
+const padLabel = (key) => String(key || '').replace('/', ' › ');
+const padGroupMetaPath = (g) => `${PAD_DIR}/${g}/${PAD_GMETA}.md`;
+function padColorOf(key) {
+  const g = padGroupOf(key);
+  if (g && padS.groups[g]) return PAD_COLORS[padS.groups[g].color] || PAD_COLORS.purple;
+  const t = padS.tabs.find(x => x.name === key);
+  return PAD_COLORS[t && t.color] || PAD_COLORS.blue;
+}
+/** בונה את רשימת הלשוניות הראשיות (לשונית רגילה או קבוצה), לפי הסדר. */
+function padBuildTop() {
+  const top = [], seen = new Set();
+  for (const t of padS.tabs) {
+    const g = padGroupOf(t.name);
+    if (!g) top.push({ type: 'tab', key: t.name, order: t.order });
+    else if (!seen.has(g)) { seen.add(g); top.push({ type: 'group', name: g, order: (padS.groups[g] || {}).order ?? 99 }); }
+  }
+  for (const g of Object.keys(padS.groups)) if (!seen.has(g)) top.push({ type: 'group', name: g, order: padS.groups[g].order ?? 99 });
+  top.sort((a, b) => a.order - b.order || (a.key || a.name).localeCompare(b.key || b.name, 'he'));
+  for (const e of top) if (e.type === 'group') e.children = padS.tabs.filter(t => padGroupOf(t.name) === e.name).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'he')).map(t => t.name);
+  padS.top = top;
+  return top;
+}
+async function padWriteGroupMeta(g, meta) {
+  await writeNote(padGroupMetaPath(g), `---\nצבע: ${meta.color || 'purple'}\nסדר: ${meta.order ?? 99}\n---\nקובץ הגדרות של הלשונית "${g}" בפנקס. התת-לשוניות הן הקבצים שבתיקייה הזו.\n`);
+}
+
+/* ארגון חד-פעמי (ביקש המשתמש, 16.12): הדרכה, קבוצה, הלל, יוסף, אייל, איתן → תת-לשוניות של "טיפול", בראש הפנקס. */
+async function padGroupTipul() {
+  if (await getPref('padGroupTipul1')) return false;
+  const kids = ['הדרכה', 'קבוצה', 'הלל', 'יוסף', 'אייל', 'איתן'];
+  const files = (await listNotes(PAD_DIR)).map(f => f.path);
+  const present = kids.filter(n => files.includes(padPath(n)));
+  if (!present.length || files.some(p => p.startsWith(PAD_DIR + '/טיפול/'))) { await setPref('padGroupTipul1', 'skip'); return false; }
+  await padWriteGroupMeta('טיפול', { color: 'purple', order: 0 });
+  let k = 1;
+  for (const n of present) {
+    const tab = parsePad(await readNote(padPath(n)), n);
+    tab.order = k++;
+    await writeNote(padPath('טיפול/' + n), serializePad(tab));
+    await Vault.deleteFile({ path: padPath(n) });
+  }
+  const last = await getPref('padTab');
+  if (present.includes(last)) { await setPref('padTab', 'טיפול/' + last); padS.cur = 'טיפול/' + last; }
+  else if (present.includes(padS.cur)) padS.cur = 'טיפול/' + padS.cur;
+  // הקלטות שעוד מחכות להיכנס ללשונית שהועברה
+  try { for (const d of await readJSON('drafts')) if (d.pad && present.includes(d.pad)) { d.pad = 'טיפול/' + d.pad; await saveDraft(d); } } catch { }
+  await setPref('padGroupTipul1', new Date().toISOString());
+  return present.length;
+}
+let padGroupDone = false;
 
 function padEnabled() { return state.padHome !== 'off'; }
 function padPath(name) { return `${PAD_DIR}/${name}.md`; }
@@ -602,17 +657,23 @@ async function padReorgKids() {
 
 async function padLoad() {
   if (!padReorgDone) try { padReorgP = padReorgP || padReorgKids(); const r = await padReorgP; if (padReorgDone) { } else if ((padReorgDone = true) && r) toast(`סידרתי את הלשוניות: הלל (${r.hillel}), יוסף (${r.yosef}), ונוספו אייל ואיתן`, 4500); } catch (e) { toast('סידור הלשוניות לא הצליח: ' + e.message, 5000); }
-  let files = (await listNotes(PAD_DIR)).filter(f => f.path.startsWith(PAD_DIR + '/') && f.path.split('/').length === 3);
+  if (!padGroupDone) { padGroupDone = true; try { const n = await padGroupTipul(); if (n) toast(`${n} לשוניות הועברו לתוך "טיפול"`, 3500); } catch (e) { toast('ההעברה ל"טיפול" לא הצליחה: ' + e.message, 5000); } }
+  const all = (await listNotes(PAD_DIR)).filter(f => f.path.startsWith(PAD_DIR + '/'));
+  const rel = (f) => f.path.slice(PAD_DIR.length + 1).replace(/\.md$/i, '');
+  const groups = {};
+  for (const f of all) { const r = rel(f).split('/'); if (r.length === 2 && r[1] === PAD_GMETA) { const c = await readNote(f.path) || ''; groups[r[0]] = { color: ((c.match(/צבע:\s*(\w+)/) || [])[1]) || 'purple', order: +((c.match(/סדר:\s*(\d+)/) || [])[1] ?? 99) }; } }
+  let files = all.filter(f => { const r = rel(f).split('/'); return (r.length === 1 || r.length === 2) && !r[r.length - 1].startsWith('_'); });
   if (!files.length && !(await getPref('padInit'))) {
     let k = 1;
     for (const [name, color] of PAD_DEFAULTS) await writeNote(padPath(name), serializePad({ name, color, order: k++, items: [], other: [] }));
     await setPref('padInit', '1');
-    files = (await listNotes(PAD_DIR)).filter(f => f.path.split('/').length === 3);
+    files = (await listNotes(PAD_DIR)).filter(f => f.path.split('/').length === 3 && !f.path.split('/').pop().startsWith('_'));
   }
   const week = isoDate(new Date(Date.now() - 7 * 864e5));
   const tabs = [];
   for (const f of files) {
-    const name = f.path.split('/').pop().replace(/\.md$/i, '');
+    const name = rel(f);
+    const g = padGroupOf(name); if (g && !groups[g]) groups[g] = { color: 'purple', order: 99 };
     const content = await readNote(f.path);
     const tab = parsePad(content, name);
     const before = tab.items.length;
@@ -621,11 +682,12 @@ async function padLoad() {
     tabs.push(tab);
   }
   tabs.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'he'));
-  padS.tabs = tabs;
-  try { localStorage.setItem('mb_pad', JSON.stringify({ cur: padS.cur, tabs: tabs.map(t => ({ name: t.name, color: t.color, order: t.order, items: t.items.filter(i => !i.done) })) })); } catch { }
+  padS.tabs = tabs; padS.groups = groups; padBuildTop();
+  try { localStorage.setItem('mb_pad', JSON.stringify({ cur: padS.cur, groups, tabs: tabs.map(t => ({ name: t.name, color: t.color, order: t.order, items: t.items.filter(i => !i.done) })) })); } catch { }
   if (!padS.cur || !tabs.some(t => t.name === padS.cur)) {
     const last = await getPref('padTab');
-    padS.cur = tabs.some(t => t.name === last) ? last : (tabs[0] ? tabs[0].name : null);
+    const firstKey = padS.top[0] ? (padS.top[0].type === 'tab' ? padS.top[0].key : padS.top[0].children[0]) : null;
+    padS.cur = tabs.some(t => t.name === last) ? last : (firstKey || (tabs[0] ? tabs[0].name : null));
   }
   return tabs;
 }
@@ -659,7 +721,7 @@ async function renderPad(reload = true) {
   if (reload && !padS.tabs.length && !padS.fromCache) {
     try {
       const c = JSON.parse(localStorage.getItem('mb_pad') || 'null');
-      if (c && c.tabs && c.tabs.length) { padS.tabs = c.tabs.map(t => ({ ...t, other: [] })); padS.cur = padS.cur || c.cur || c.tabs[0].name; padS.fromCache = true; await renderPad(false); }
+      if (c && c.tabs && c.tabs.length) { padS.tabs = c.tabs.map(t => ({ ...t, other: [] })); padS.groups = c.groups || {}; padBuildTop(); padS.cur = padS.cur || c.cur || c.tabs[0].name; padS.fromCache = true; await renderPad(false); }
     } catch { }
   }
   const gen = ++padGen;
@@ -670,15 +732,26 @@ async function renderPad(reload = true) {
     if (padEditing && document.activeElement === padEditing) return;
   }
   const tabsBox = $('pad-tabs'); tabsBox.innerHTML = '';
-  for (const t of padS.tabs) {
-    const c = PAD_COLORS[t.color] || PAD_COLORS.blue;
+  const curGroup = padGroupOf(padS.cur);
+  for (const e of padS.top) {
+    const isGroup = e.type === 'group';
+    const label = isGroup ? e.name : e.key;
+    const c = isGroup ? (PAD_COLORS[(padS.groups[e.name] || {}).color] || PAD_COLORS.purple) : padColorOf(e.key);
+    const on = isGroup ? curGroup === e.name : padS.cur === e.key;
     const b = document.createElement('button');
-    b.className = 'pad-tab' + (t.name === padS.cur ? ' on' : '');
+    b.className = 'pad-tab' + (on ? ' on' : '');
     b.style.background = c.bg; b.style.color = c.ink;
-    b.style.height = Math.max(72, Math.min(170, 34 + t.name.length * 15)) + 'px';
-    b.textContent = t.name;
-    b.setAttribute('aria-pressed', t.name === padS.cur);
-    b.onclick = () => { padS.cur = t.name; setPref('padTab', t.name).catch(() => { }); renderPad(false); };
+    b.style.height = Math.max(72, Math.min(170, 34 + label.length * 15)) + 'px';
+    b.textContent = label;
+    b.setAttribute('aria-pressed', on);
+    b.onclick = () => {
+      if (isGroup) {
+        if (!e.children.length) { padGroupEditor(e.name); return; }
+        let sub = null; try { sub = localStorage.getItem('mb_padsub_' + e.name); } catch { }
+        padS.cur = e.children.includes(sub) ? sub : e.children[0];
+      } else padS.cur = e.key;
+      setPref('padTab', padS.cur).catch(() => { }); renderPad(false);
+    };
     tabsBox.appendChild(b);
   }
   const add = document.createElement('button'); add.className = 'pad-tab pad-tab-add'; add.setAttribute('aria-label', 'לשונית חדשה');
@@ -688,12 +761,14 @@ async function renderPad(reload = true) {
 
   const page = $('pad-page'); page.innerHTML = '';
   const tab = padS.tabs.find(t => t.name === padS.cur);
+  padRenderDividers(tab ? padGroupOf(tab.name) : null);
   if (!tab) { page.innerHTML = '<div class="pad-empty">אין עדיין לשוניות. הוסף לשונית ב-+.</div>'; $('pad-mic-label').textContent = ''; return; }
-  const c = PAD_COLORS[tab.color] || PAD_COLORS.blue;
+  const c = padColorOf(tab.name);
   page.style.borderRightColor = c.bg;
+  if (padGroupOf(tab.name)) { try { localStorage.setItem('mb_padsub_' + padGroupOf(tab.name), tab.name); } catch { } }
   const open = tab.items.filter(i => !i.done), done = tab.items.filter(i => i.done);
   const head = document.createElement('div'); head.className = 'pad-head'; head.style.borderBottomColor = c.line;
-  head.innerHTML = `<div class="pad-title" style="color:${c.ink}">${esc(tab.name)}</div><div class="pad-count">${open.length ? (open.length === 1 ? 'פריט אחד' : open.length + ' פריטים') : ''}</div>`;
+  head.innerHTML = `<div class="pad-title-wrap">${padGroupOf(tab.name) ? `<div class="pad-crumb" style="color:${c.ink}">${esc(padGroupOf(tab.name))}</div>` : ''}<div class="pad-title" style="color:${c.ink}">${esc(padLeaf(tab.name))}</div></div><div class="pad-count">${open.length ? (open.length === 1 ? 'פריט אחד' : open.length + ' פריטים') : ''}</div>`;
   page.appendChild(head);
   const pending = (state.drafts || []).filter(d => d.pad === tab.name);
   for (const d of pending) {
@@ -731,7 +806,39 @@ async function renderPad(reload = true) {
   if (!open.length && !pending.length) { const e = document.createElement('div'); e.className = 'pad-empty'; e.textContent = 'הלשונית ריקה. הקש על המיקרופון ודבר — זה ייכנס לכאן.'; page.appendChild(e); }
   if (open.length) { const h = document.createElement('div'); h.className = 'pad-hint'; h.textContent = 'לחיצה ארוכה — אפשרויות · החלקה הצידה — מחיקה'; page.appendChild(h); }
   $('pad-mic').style.background = '';
-  $('pad-mic-label').textContent = `הקלטה ל״${tab.name}״`;
+  $('pad-mic-label').textContent = `הקלטה ל״${padLeaf(tab.name)}״`;
+}
+
+/** שורת המחיצות בראש הדף (רק בתוך לשונית ראשית שיש לה תת-לשוניות). */
+function padRenderDividers(g) {
+  const row = $('pad-divs');
+  const e = g && padS.top.find(x => x.type === 'group' && x.name === g);
+  $('pad-page').classList.toggle('with-divs', !!e);
+  if (!e) { row.classList.add('hidden'); row.innerHTML = ''; return; }
+  row.classList.remove('hidden'); row.innerHTML = '';
+  const c = PAD_COLORS[(padS.groups[g] || {}).color] || PAD_COLORS.purple;
+  row.style.setProperty('--dv-fill', c.bg); row.style.setProperty('--dv-line', c.line); row.style.setProperty('--dv-ink', c.ink); row.style.setProperty('--dv-accent', c.dot);
+  e.children.forEach((key, i) => {
+    const b = document.createElement('button');
+    b.className = 'dv' + (key === padS.cur ? ' on' : '') + (i === 0 ? ' first' : '');
+    b.style.zIndex = key === padS.cur ? 50 : 40 - i;
+    b.innerHTML = `<svg aria-hidden="true"><path/></svg><span>${esc(padLeaf(key))}</span>`;
+    b.setAttribute('aria-pressed', key === padS.cur);
+    b.onclick = () => { padS.cur = key; setPref('padTab', key).catch(() => { }); renderPad(false); };
+    row.appendChild(b);
+  });
+  // צורות המחיצות לפי הרוחב האמיתי: לוכסן קבוע בצד הפנימי; הפעילה — מקבילית
+  requestAnimationFrame(() => {
+    const S = 14;
+    row.querySelectorAll('.dv').forEach(b => {
+      const w = b.offsetWidth, h = b.offsetHeight, svg = b.querySelector('svg'), p = svg.querySelector('path');
+      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      const straightRight = b.classList.contains('first');
+      const right = straightRight ? `H${w - 6} Q${w - 0.5} 0.5 ${w - 0.5} 6 V${h}` : (b.classList.contains('on') ? `H${w} L${w - S} ${h}` : `H${w - 6} Q${w - 0.5} 0.5 ${w - 0.5} 6 V${h}`);
+      p.setAttribute('d', `M${S} 0.5 ${right} H0 Z`);
+    });
+    const on = row.querySelector('.dv.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
 }
 
 async function padToggle(name, it) {
@@ -823,13 +930,13 @@ function padEditSheet(tab, it) {
 
 function padMoveSheet(tab, it) {
   const others = padS.tabs.filter(t => t.name !== tab.name);
-  const body = openSheet(`<div class="label">להעביר ל…</div>${others.map((t, i) => `<button class="sh-act" data-i="${i}"><span class="sh-dot" style="background:${(PAD_COLORS[t.color] || PAD_COLORS.blue).dot}"></span>${esc(t.name)}</button>`).join('') || '<div class="pad-empty">אין לשוניות אחרות.</div>'}`);
+  const body = openSheet(`<div class="label">להעביר ל…</div>${others.map((t, i) => `<button class="sh-act" data-i="${i}"><span class="sh-dot" style="background:${padColorOf(t.name).dot}"></span>${esc(padLabel(t.name))}</button>`).join('') || '<div class="pad-empty">אין לשוניות אחרות.</div>'}`);
   body.querySelectorAll('.sh-act').forEach(b => b.onclick = async () => {
     const to = others[+b.dataset.i];
     try {
       await padMutate(to.name, (t) => { t.items.push({ ...it }); });
       await padMutate(tab.name, (t) => { t.items = t.items.filter(i => !sameItem(i, it)); });
-      closeSheet(); renderPad(); toast('הועבר ל״' + to.name + '״');
+      closeSheet(); renderPad(); toast('הועבר ל״' + padLeaf(to.name) + '״');
     } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
   });
 }
@@ -989,25 +1096,50 @@ function padManage() {
     closeSheet(); padSend(padS.tabs.map(t => ({ tab: t.name, items: t.items })));
   };
   const list = body.querySelector('#pm-list');
-  const draw = () => {
-    list.innerHTML = '';
-    padS.tabs.forEach((t) => {
-      const r = document.createElement('div'); r.className = 'pm-row'; r.dataset.name = t.name;
-      r.innerHTML = `<span class="pm-handle" aria-label="גרירה לסידור"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>
-        <span class="sh-dot" style="background:${(PAD_COLORS[t.color] || PAD_COLORS.blue).dot}"></span>
-        <button class="pm-name">${esc(t.name)}</button><span class="pm-count">${t.items.filter(i => !i.done).length}</span>`;
-      r.querySelector('.pm-name').onclick = () => padTabEditor(t);
-      list.appendChild(r);
-      dragRow(r.querySelector('.pm-handle'), r, list, saveOrder);
-    });
-  };
-  const saveOrder = async () => {
-    const names = [...list.children].map(x => x.dataset.name);
+  const HANDLE = '<span class="pm-handle" aria-label="גרירה לסידור"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>';
+  const count = (key) => { const t = padS.tabs.find(x => x.name === key); return t ? t.items.filter(i => !i.done).length : 0; };
+  const saveTop = async () => {
     let k = 1;
-    for (const n of names) { const t = padS.tabs.find(x => x.name === n); const o = k++; if (t && t.order !== o) { t.order = o; await padMutate(n, (tb) => { tb.order = o; }).catch(() => { }); } }
-    padS.tabs.sort((a, b) => a.order - b.order);
+    for (const blk of list.children) {
+      const o = k++;
+      if (blk.dataset.group) { const g = blk.dataset.group; const m = padS.groups[g] || { color: 'purple' }; if (m.order !== o) { m.order = o; padS.groups[g] = m; await padWriteGroupMeta(g, m).catch(() => { }); } }
+      else { const t = padS.tabs.find(x => x.name === blk.dataset.key); if (t && t.order !== o) { t.order = o; await padMutate(t.name, (tb) => { tb.order = o; }).catch(() => { }); } }
+    }
+    padBuildTop();
   };
-  draw();
+  const saveKids = (box) => async () => {
+    let k = 1;
+    for (const r of box.children) { const t = padS.tabs.find(x => x.name === r.dataset.key); const o = k++; if (t && t.order !== o) { t.order = o; await padMutate(t.name, (tb) => { tb.order = o; }).catch(() => { }); } }
+    padBuildTop();
+  };
+  padBuildTop();
+  for (const e of padS.top) {
+    const blk = document.createElement('div'); blk.className = 'pm-block';
+    const row = document.createElement('div'); row.className = 'pm-row';
+    if (e.type === 'group') {
+      blk.dataset.group = e.name;
+      const c = PAD_COLORS[(padS.groups[e.name] || {}).color] || PAD_COLORS.purple;
+      row.innerHTML = `${HANDLE}<span class="sh-dot" style="background:${c.dot}"></span><button class="pm-name pm-group">${esc(e.name)}</button><span class="pm-count">${e.children.length} תת־לשוניות</span>`;
+      row.querySelector('.pm-name').onclick = () => padGroupEditor(e.name);
+      blk.appendChild(row);
+      const kids = document.createElement('div'); kids.className = 'pm-kids';
+      for (const key of e.children) {
+        const r = document.createElement('div'); r.className = 'pm-row pm-kid'; r.dataset.key = key;
+        r.innerHTML = `${HANDLE}<span class="sh-dot" style="background:${c.dot}"></span><button class="pm-name">${esc(padLeaf(key))}</button><span class="pm-count">${count(key)}</span>`;
+        r.querySelector('.pm-name').onclick = () => padTabEditor(padS.tabs.find(t => t.name === key));
+        kids.appendChild(r);
+        dragRow(r.querySelector('.pm-handle'), r, kids, saveKids(kids));
+      }
+      blk.appendChild(kids);
+    } else {
+      blk.dataset.key = e.key;
+      row.innerHTML = `${HANDLE}<span class="sh-dot" style="background:${padColorOf(e.key).dot}"></span><button class="pm-name">${esc(e.key)}</button><span class="pm-count">${count(e.key)}</span>`;
+      row.querySelector('.pm-name').onclick = () => padTabEditor(padS.tabs.find(t => t.name === e.key));
+      blk.appendChild(row);
+    }
+    list.appendChild(blk);
+    dragRow(row.querySelector('.pm-handle'), blk, list, saveTop);
+  }
 }
 
 /** גרירה אנכית של שורה בעזרת הידית (מגע ועכבר). */
@@ -1029,29 +1161,60 @@ function dragRow(handle, row, list, onDone) {
   });
 }
 
-function padTabEditor(t) {
+/** מעביר קובץ לשונית למפתח חדש (שם/לשונית ראשית אחרת). */
+async function padMoveTab(oldKey, newKey, mutate) {
+  const tab = parsePad(await readNote(padPath(oldKey)), oldKey);
+  if (mutate) mutate(tab);
+  await writeNote(padPath(newKey), serializePad(tab));
+  if (newKey !== oldKey) await Vault.deleteFile({ path: padPath(oldKey) });
+  if (padS.cur === oldKey) { padS.cur = newKey; await setPref('padTab', newKey); }
+}
+
+function padTabEditor(t, presetParent) {
   const isNew = !t;
-  let color = t ? t.color : Object.keys(PAD_COLORS)[padS.tabs.length % 6];
+  const groups = Object.keys(padS.groups);
+  const parent0 = t ? padGroupOf(t.name) : (presetParent ?? '');
+  let color = t ? (padGroupOf(t.name) ? (padS.groups[padGroupOf(t.name)] || {}).color : t.color) : Object.keys(PAD_COLORS)[padS.top.length % 6];
   const body = openSheet(`<div class="sh-title"><span>${isNew ? 'לשונית חדשה' : 'עריכת לשונית'}</span></div>
-    <label class="label" for="pt-name">שם (מילה או שתיים)</label><input id="pt-name" value="${esc(t ? t.name : '')}" maxlength="30">
-    <div class="label">צבע</div><div class="pt-colors">${Object.entries(PAD_COLORS).map(([k, c]) => `<button class="pt-color${k === color ? ' on' : ''}" data-k="${k}" aria-label="${c.name}" style="background:${c.dot}"></button>`).join('')}</div>
+    <label class="label" for="pt-name">שם (מילה או שתיים)</label><input id="pt-name" value="${esc(t ? padLeaf(t.name) : '')}" maxlength="30">
+    <label class="label" for="pt-parent">שייכת ל…</label>
+    <select id="pt-parent" class="card-select"><option value="">ללא — לשונית ראשית</option>${groups.map(g => `<option value="${esc(g)}"${g === parent0 ? ' selected' : ''}>${esc(g)}</option>`).join('')}<option value="__new">+ לשונית ראשית חדשה…</option></select>
+    <input id="pt-newgroup" class="hidden" placeholder="שם הלשונית הראשית החדשה" maxlength="30">
+    <div class="label" id="pt-color-label">צבע</div><div class="pt-colors">${Object.entries(PAD_COLORS).map(([k, c]) => `<button class="pt-color${k === color ? ' on' : ''}" data-k="${k}" aria-label="${c.name}" style="background:${c.dot}"></button>`).join('')}</div>
     <div class="sh-row"><button class="btn primary" id="pt-save">שמירה</button><button class="btn ghost" id="pt-cancel">ביטול</button></div>
     ${isNew ? '' : `<button class="sh-act" id="pt-send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>שליחת כל הלשונית להגיגית</button>
     <button class="sh-act danger" id="pt-del"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13"/></svg>מחיקת הלשונית</button>`}`);
+  const sel = body.querySelector('#pt-parent'), ng = body.querySelector('#pt-newgroup');
+  const syncColorLabel = () => { body.querySelector('#pt-color-label').textContent = sel.value && sel.value !== '__new' ? `צבע (של "${sel.value}")` : 'צבע'; ng.classList.toggle('hidden', sel.value !== '__new'); };
+  sel.onchange = () => { if (sel.value && sel.value !== '__new') { color = (padS.groups[sel.value] || {}).color || color; body.querySelectorAll('.pt-color').forEach(x => x.classList.toggle('on', x.dataset.k === color)); } syncColorLabel(); };
+  syncColorLabel();
   body.querySelectorAll('.pt-color').forEach(b => b.onclick = () => { color = b.dataset.k; body.querySelectorAll('.pt-color').forEach(x => x.classList.toggle('on', x === b)); });
   body.querySelector('#pt-cancel').onclick = () => padManage();
   body.querySelector('#pt-save').onclick = async () => {
     const name = safeName(body.querySelector('#pt-name').value).replace(/^_+/, '');
     if (!name) { toast('חסר שם'); return; }
-    if (padS.tabs.some(x => x.name === name && x !== t)) { toast('כבר יש לשונית בשם הזה'); return; }
+    let parent = sel.value;
     try {
+      if (parent === '__new') {
+        parent = safeName(ng.value).replace(/^_+/, '');
+        if (!parent) { toast('חסר שם ללשונית הראשית'); return; }
+        if (padS.tabs.some(x => x.name === parent)) { toast('כבר יש לשונית רגילה בשם הזה'); return; }
+        if (!padS.groups[parent]) { padS.groups[parent] = { color, order: padS.top.length + 1 }; await padWriteGroupMeta(parent, padS.groups[parent]); }
+      }
+      const key = parent ? parent + '/' + name : name;
+      if (padS.tabs.some(x => x.name === key && x !== t)) { toast('כבר יש לשונית בשם הזה'); return; }
+      if (!parent && padS.groups[name]) { toast('כבר יש לשונית ראשית בשם הזה'); return; }
+      if (parent) { const m = padS.groups[parent]; if (m.color !== color) { m.color = color; await padWriteGroupMeta(parent, m); } }
+      const kidsOrder = parent ? padS.tabs.filter(x => padGroupOf(x.name) === parent).length + 1 : padS.top.length + 1;
       if (isNew) {
-        await writeNote(padPath(name), serializePad({ name, color, order: padS.tabs.length + 1, items: [], other: [] }));
-        padS.cur = name; await setPref('padTab', name);
+        await writeNote(padPath(key), serializePad({ name: key, color, order: kidsOrder, items: [], other: [] }));
+        padS.cur = key; await setPref('padTab', key);
       } else {
-        const cur = parsePad(await readNote(padPath(t.name)), t.name); cur.color = color;
-        if (name !== t.name) { await writeNote(padPath(name), serializePad(cur)); await Vault.deleteFile({ path: padPath(t.name) }); if (padS.cur === t.name) { padS.cur = name; await setPref('padTab', name); } }
-        else await writeNote(padPath(name), serializePad(cur));
+        const moving = padGroupOf(t.name) !== (parent || null);
+        await padMoveTab(t.name, key, (tb) => { if (!parent) tb.color = color; if (moving) tb.order = kidsOrder; });
+        // לשונית ראשית שהתרוקנה — מוחקים את התיקייה שלה
+        const oldG = padGroupOf(t.name);
+        if (oldG && oldG !== parent && !padS.tabs.some(x => x !== t && padGroupOf(x.name) === oldG)) { await Vault.deleteFile({ path: `${PAD_DIR}/${oldG}` }).catch(() => { }); delete padS.groups[oldG]; }
       }
       await padLoad(); padManage(); renderPad(false);
     } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
@@ -1060,11 +1223,54 @@ function padTabEditor(t) {
     body.querySelector('#pt-send').onclick = () => { closeSheet(); padSend([{ tab: t.name, items: t.items }]); };
     body.querySelector('#pt-del').onclick = async () => {
       const n = t.items.filter(i => !i.done).length;
-      if (!confirm(n ? `בלשונית "${t.name}" יש ${n} פריטים פתוחים. למחוק אותה יחד איתם?` : `למחוק את הלשונית "${t.name}"?`)) return;
+      if (!confirm(n ? `בלשונית "${padLeaf(t.name)}" יש ${n} פריטים פתוחים. למחוק אותה יחד איתם?` : `למחוק את הלשונית "${padLeaf(t.name)}"?`)) return;
       try { await Vault.deleteFile({ path: padPath(t.name) }); if (padS.cur === t.name) padS.cur = null; await padLoad(); padManage(); renderPad(false); toast('הלשונית נמחקה'); }
       catch (e) { toast('לא הצליח: ' + e.message, 4000); }
     };
   }
+}
+
+/** עריכת לשונית ראשית שיש לה תת-לשוניות: שם, צבע, הוספת תת-לשונית, פירוק. */
+function padGroupEditor(g) {
+  const m = padS.groups[g] || { color: 'purple', order: 99 };
+  let color = m.color;
+  const kids = padS.tabs.filter(t => padGroupOf(t.name) === g);
+  const body = openSheet(`<div class="sh-title"><span>לשונית ראשית</span></div>
+    <label class="label" for="pg-name">שם</label><input id="pg-name" value="${esc(g)}" maxlength="30">
+    <div class="label">צבע (לכל התת-לשוניות)</div><div class="pt-colors">${Object.entries(PAD_COLORS).map(([k, c]) => `<button class="pt-color${k === color ? ' on' : ''}" data-k="${k}" aria-label="${c.name}" style="background:${c.dot}"></button>`).join('')}</div>
+    <div class="sh-row"><button class="btn primary" id="pg-save">שמירה</button><button class="btn ghost" id="pg-cancel">ביטול</button></div>
+    <button class="sh-act" id="pg-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>תת-לשונית חדשה</button>
+    <button class="sh-act" id="pg-split"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>פירוק — כל התת-לשוניות יהפכו ללשוניות רגילות</button>`);
+  body.querySelectorAll('.pt-color').forEach(b => b.onclick = () => { color = b.dataset.k; body.querySelectorAll('.pt-color').forEach(x => x.classList.toggle('on', x === b)); });
+  body.querySelector('#pg-cancel').onclick = () => padManage();
+  body.querySelector('#pg-add').onclick = () => padTabEditor(null, g);
+  body.querySelector('#pg-save').onclick = async () => {
+    const name = safeName(body.querySelector('#pg-name').value).replace(/^_+/, '');
+    if (!name) { toast('חסר שם'); return; }
+    try {
+      if (name !== g) {
+        if (padS.groups[name] || padS.tabs.some(x => x.name === name)) { toast('כבר יש לשונית בשם הזה'); return; }
+        await padWriteGroupMeta(name, { color, order: m.order });
+        for (const t of kids) await padMoveTab(t.name, name + '/' + padLeaf(t.name));
+        await Vault.deleteFile({ path: `${PAD_DIR}/${g}` }).catch(() => { });
+        try { const v = localStorage.getItem('mb_padsub_' + g); if (v) localStorage.setItem('mb_padsub_' + name, name + '/' + padLeaf(v)); } catch { }
+      } else if (color !== m.color) await padWriteGroupMeta(g, { color, order: m.order });
+      await padLoad(); padManage(); renderPad(false);
+    } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+  };
+  body.querySelector('#pg-split').onclick = async () => {
+    if (!confirm(`לפרק את "${g}"? התת-לשוניות שלה יישארו, כלשוניות רגילות.`)) return;
+    try {
+      let k = padS.top.length + 1;
+      for (const t of kids) {
+        const leaf = padLeaf(t.name);
+        if (padS.tabs.some(x => x.name === leaf)) { toast(`כבר יש לשונית בשם "${leaf}" — לא פירקתי`, 4000); return; }
+      }
+      for (const t of kids) await padMoveTab(t.name, padLeaf(t.name), (tb) => { tb.color = color; tb.order = k++; });
+      await Vault.deleteFile({ path: `${PAD_DIR}/${g}` }).catch(() => { });
+      await padLoad(); padManage(); renderPad(false); toast(`"${g}" פורקה`);
+    } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+  };
 }
 
 function openPad() { if (!padEnabled()) { renderHome(); show('home'); return; } show('pad'); renderPad(); }
