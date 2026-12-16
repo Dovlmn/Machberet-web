@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.1';
+const WEB_VERSION = '2026-12-16.2';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -1422,7 +1422,12 @@ async function renderDictionary() {
 
 
 /* ===================== תזכורות ===================== */
-function isReminderRecording(t) { return /^\s*(תזכיר|תזכירי|תזכרי|תזכורת|הזכר|להזכיר|תזכור)[\s:,.\-–—]/.test(String(t) + ' '); }
+/** תזכורת: פתיחה ב"תזכיר/תזכורת…", או "תזכיר לי" בכל מקום בהקלטה (אלא אם היא נפתחת ב"משימה"). */
+function isReminderRecording(t) {
+  const c = cleanLead(t) + ' ';
+  if (/^(תזכיר|תזכירי|תזכרי|תזכורת|הזכר|להזכיר|תזכור)[\s:,.\-–—]/.test(c)) return true;
+  return !isTaskRecording(t) && /(^|[\s,.;:!?(])(ו?תזכיר|ו?תזכירי|ו?תזכרי|ו?תזכור)\s+לי[\s,.:!?]/.test(c);
+}
 
 const REMINDER_PROMPT = `אתה ממיר הקלטה קולית לתזכורת בטלפון.
 החזר JSON בלבד: {"at":"YYYY-MM-DDTHH:MM","title":"","body":""}
@@ -1628,7 +1633,9 @@ async function renderReminders(list) {
 const TZ = { apiKey: 'AIzaSyA2tDkYASuqqOnUiR19EqBu7QiaT7NgpxY', project: 'tzalul-b75d5' };
 const TZ_LISTS = { inbox: 'תיבת דואר נכנס', next: 'הפעולה הבאה', waiting: 'ממתין ל…', scheduled: 'מתוזמן', someday: 'יום מן הימים', later: 'מאוחר יותר' };
 
-function isTaskRecording(t) { return /^\s*(משימה|משימות|לצלול|צלול)[\s:,.\-–—]/.test(String(t) + ' '); }
+/** מנקה תווים בלתי נראים (סימוני כיוון, רווחים ברוחב אפס) שמקלדות מוסיפות לפעמים בתחילת הטקסט. */
+function cleanLead(t) { return String(t || '').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/^[\s"'„“”«»\-–—•*]+/, ''); }
+function isTaskRecording(t) { return /^(משימה|משימות|לצלול|צלול)[\s:,.\-–—]/.test(cleanLead(t) + ' '); }
 
 async function tzLogin(email, password) {
   const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${TZ.apiKey}`, {
