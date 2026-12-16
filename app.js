@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.8';
+const WEB_VERSION = '2026-12-16.9';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -2678,6 +2678,7 @@ function handleUrl(url) {
   if (!url) return;
   if (url.startsWith('machberet://record')) { state.fromWidget = true; state.recPad = null; startRecording(); }
   else if (url.startsWith('machberet://pad') || url.startsWith('machberet://drawer')) { openPad(); }
+  else if (url.startsWith('machberet://home')) { state.homeFromWidget = true; renderHome(); show('home'); }
 }
 
 function showError(where, e) {
@@ -2713,7 +2714,7 @@ async function init() {
   try { await withTimeout(renderHome(), 8000, 'מסך הבית'); } catch (e) { showError('מסך הבית', e); }
   $('btn-to-pad').classList.toggle('hidden', !padEnabled());
   // אם בינתיים נפתחה הקלטה מהווידג'ט (או מסך אחר) — לא לדרוס אותה בפנקס
-  if (padEnabled()) { if (document.querySelector('.screen.active')?.id === 'home') { show('pad'); renderPad().catch(e => showError('פנקס', e)); } }
+  if (padEnabled()) { if (document.querySelector('.screen.active')?.id === 'home' && !state.homeFromWidget) { show('pad'); renderPad().catch(e => showError('פנקס', e)); } }
   else if (document.querySelector('.screen.active')?.id === 'pad') show('home');
   setupReminders().catch(() => { });
   processPending();
