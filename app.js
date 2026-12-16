@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.10';
+const WEB_VERSION = '2026-12-16.11';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -2004,15 +2004,6 @@ async function rescheduleReminders() {
   const list = await readJSON('reminders');
   const future = list.filter(r => r.at > Date.now() + 5000);
   for (const r of future) await scheduleReminder(r).catch(() => { });
-  // תזכורת שהמועד שלה עבר בזמן שלא הייתה קבועה — מודיעים עליה עכשיו, פעם אחת
-  const missed = list.filter(r => r.at <= Date.now() && r.at > Date.now() - 12 * 3600e3 && !r.checked);
-  for (const r of missed) {
-    let pending = false;
-    try { pending = ((await Notif.getDeliveredNotifications()).notifications || []).some(n => n.id === r.notifId); } catch { }
-    if (!pending) await Notif.schedule({ notifications: [{ id: (r.notifId + 7) % 2000000000, title: '⏰ ' + r.title, body: 'תזכורת שלא הגיעה בזמן (' + reminderWhen(r.at) + ')', channelId: 'reminders', smallIcon: 'ic_stat_hagigit', iconColor: '#4886D8' }] }).catch(() => { });
-    r.checked = true;
-  }
-  if (missed.length) await writeJSON('reminders', list);
 }
 
 async function scheduleReminder(r) {
