@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.3';
+const WEB_VERSION = '2026-12-16.4';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -315,7 +315,7 @@ async function renderHome() {
       const c = document.createElement('div'); c.className = 'task-card';
       c.innerHTML = `<div class="top"><span class="sent-ok">✓ נכנס לצלול</span><span>${esc(whenText(x.inserted))}</span></div>`;
       for (const { t, i } of shown) {
-        const where = [t.project ? 'פרויקט ' + t.project : '', TZ_LISTS[t.list] || '', t.due ? 'עד ' + t.due.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ');
+        const where = [t.focus ? '★ פוקוס' : '', t.project ? 'פרויקט ' + t.project : '', TZ_LISTS[t.list] || '', t.due ? 'עד ' + t.due.split('-').reverse().slice(0, 2).join('.') : ''].filter(Boolean).join(' · ');
         const row = document.createElement('div'); row.className = 'task-item';
         row.innerHTML = `<span class="box"></span><div class="ti"><div class="tt">${esc(t.title)}</div><div class="where">${esc(where)}</div></div>
           <button class="ti-del" aria-label="הסרה מהרשימה"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
@@ -1841,7 +1841,14 @@ const TZ_LISTS = { inbox: 'תיבת דואר נכנס', next: 'הפעולה הב
 
 /** מנקה תווים בלתי נראים (סימוני כיוון, רווחים ברוחב אפס) שמקלדות מוסיפות לפעמים בתחילת הטקסט. */
 function cleanLead(t) { return String(t || '').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/^[\s"'„“”«»\-–—•*]+/, ''); }
-function isTaskRecording(t) { return /^(משימה|משימות|לצלול|צלול)[\s:,.\-–—]/.test(cleanLead(t) + ' '); }
+function isTaskRecording(t) { return /^(משימה|משימות|משימת|לצלול|צלול)[\s:,.\-–—]/.test(cleanLead(t) + ' '); }
+/** "משימת פוקוס …" / "משימת פעולה הבאה …" — קובע במפורש לאן המשימה נכנסת בצלול. */
+function taskTarget(t) {
+  const c = cleanLead(t);
+  if (/^(משימת|משימות|משימה)\s+(ל?פוקוס)(?=[\s:,.\-–—]|$)/.test(c)) return { list: 'next', focus: true, label: 'פוקוס' };
+  if (/^(משימת|משימות|משימה)\s+(ל?ה?פעולה\s+ה?באה)(?=[\s:,.\-–—]|$)/.test(c)) return { list: 'next', focus: false, label: 'הפעולה הבאה' };
+  return null;
+}
 
 async function tzLogin(email, password) {
   const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${TZ.apiKey}`, {
@@ -1905,7 +1912,7 @@ const TASK_PROMPT = `אתה מפרק הקלטה קולית למשימות עבו
 החזר JSON בלבד: {"tasks":[{"title":"","note":"","list":"inbox","due":"","start":"","project":"","tags":[],"focus":false}]}
 כללים:
 - כל פעולה נפרדת שהמשתמש אמר = משימה נפרדת. title: פעולה קצרה וברורה שמתחילה בפועל, בלשונו ("להתקשר לדפוס בנוגע להגהות"). note: פרטים נוספים שאמר, אם יש.
-- התעלם ממילת הפתיחה ("משימה", "לצלול").
+- התעלם ממילות הפתיחה ("משימה", "משימת פוקוס", "משימת פעולה הבאה", "לצלול").
 - list: "next" אם זו פעולה ברורה לביצוע בהקדם; "waiting" אם הוא מחכה למישהו אחר; "scheduled" אם אמר מתי להתחיל (אז start); "someday" ל"אולי פעם"; "later" ל"לא עכשיו אבל בטוח"; "inbox" אם לא ברור.
 - due: תאריך יעד (דדליין) בפורמט YYYY-MM-DD, רק אם נאמר. start: תאריך התחלה, רק אם נאמר. חשב תאריכים יחסיים ("יום חמישי", "מחר", "בעוד שבוע") לפי התאריך של היום שתקבל.
 - project: רק אם הוזכר פרויקט מהרשימה — כתוב את שמו בדיוק כמו ברשימה. אחרת ריק.
@@ -1934,6 +1941,8 @@ async function sendToTzalul(d) {
   if (!a) throw new Error('לא מחובר לצלול — התחבר בהגדרות');
   const projects = await tzProjects(a);
   const tasks = await parseTasks(d.transcript, projects);
+  const target = taskTarget(d.transcript);
+  if (target) for (const t of tasks) { t.list = target.list; t.focus = target.focus; if (target.focus) t.start = ''; }
   if (!tasks.length) throw new Error('לא זוהו משימות בהקלטה');
   const sent = [];
   let k = 0;
@@ -1947,7 +1956,7 @@ async function sendToTzalul(d) {
       headers: { authorization: 'Bearer ' + a.token, 'content-type': 'application/json' },
       body: JSON.stringify({ fields: Object.fromEntries(Object.entries(item).map(([x, v]) => [x, toFs(v)])) }) });
     if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error('הכתיבה לצלול נכשלה: ' + (e?.error?.message || r.status)); }
-    sent.push({ id, title: t.title, list: t.list, due: t.due || '', project: proj ? proj.title : '' });
+    sent.push({ id, title: t.title, list: t.list, focus: !!t.focus, due: t.due || '', project: proj ? proj.title : '' });
   }
   const log = await readJSON('taskLog');
   log.push({ id: d.id, created: d.created, inserted: new Date().toISOString(), transcript: d.transcript, tasks: sent });
