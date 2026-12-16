@@ -399,3 +399,7 @@ input, select, textarea { border: 0; border-radius: 4px; }
 .sh-busy { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 34px 10px 40px; font-size: 15px; color: #3E444B; text-align: center; }
 .sh-busy .spinner { width: 30px; height: 30px; }
 .sh-busy .spinner { border-color: #E6EFFB; border-top-color: #2563B6; }
+
+.dv-add { flex: 0 0 auto; width: 26px; height: 26px; margin: 0 6px 5px 4px; border-radius: 50%; border: 1px solid rgba(255,255,255,.6); background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; padding: 0; }
+.dv-add svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.pad-tab, .dv { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }

@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.7';
+const WEB_VERSION = '2026-12-16.8';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -539,7 +539,17 @@ function padBuildTop() {
   padS.top = top;
   return top;
 }
+function padSaveCache() {
+  try { localStorage.setItem('mb_pad', JSON.stringify({ cur: padS.cur, groups: padS.groups, tabs: padS.tabs.map(t => ({ name: t.name, color: t.color, order: t.order, items: t.items.filter(i => !i.done) })) })); } catch { }
+}
+/** אחרי שינוי מבנה: מעדכנים מהזיכרון מיד (מהיר), ומאמתים מול הכספת ברקע. */
+function padCommit() {
+  padBuildTop(); padSaveCache();
+  clearTimeout(padS.bgT);
+  padS.bgT = setTimeout(() => { padLoad().then(() => { if ($('pad-sheet').classList.contains('hidden')) renderPad(false); }).catch(() => { }); }, 3000);
+}
 async function padWriteGroupMeta(g, meta) {
+  padS.groups[g] = { ...(padS.groups[g] || {}), ...meta };
   await writeNote(padGroupMetaPath(g), `---\nצבע: ${meta.color || 'purple'}\nסדר: ${meta.order ?? 99}\n---\nקובץ הגדרות של הלשונית "${g}" בפנקס. התת-לשוניות הן הקבצים שבתיקייה הזו.\n`);
 }
 
@@ -682,8 +692,8 @@ async function padLoad() {
     tabs.push(tab);
   }
   tabs.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'he'));
-  padS.tabs = tabs; padS.groups = groups; padBuildTop();
-  try { localStorage.setItem('mb_pad', JSON.stringify({ cur: padS.cur, groups, tabs: tabs.map(t => ({ name: t.name, color: t.color, order: t.order, items: t.items.filter(i => !i.done) })) })); } catch { }
+  padS.tabs = tabs; padS.groups = groups; padS.loaded = true; padBuildTop();
+  padSaveCache();
   if (!padS.cur || !tabs.some(t => t.name === padS.cur)) {
     const last = await getPref('padTab');
     const firstKey = padS.top[0] ? (padS.top[0].type === 'tab' ? padS.top[0].key : padS.top[0].children[0]) : null;
@@ -752,11 +762,12 @@ async function renderPad(reload = true) {
       } else padS.cur = e.key;
       setPref('padTab', padS.cur).catch(() => { }); renderPad(false);
     };
+    onLongPress(b, () => { padS.fromPage = true; isGroup ? padGroupActions(e.name) : padTabActions(e.key); });
     tabsBox.appendChild(b);
   }
   const add = document.createElement('button'); add.className = 'pad-tab pad-tab-add'; add.setAttribute('aria-label', 'לשונית חדשה');
   add.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-  add.onclick = () => padTabEditor(null);
+  add.onclick = () => { padS.fromPage = true; padTabEditor(null, ''); };
   tabsBox.appendChild(add);
 
   const page = $('pad-page'); page.innerHTML = '';
@@ -804,10 +815,21 @@ async function renderPad(reload = true) {
   open.forEach(it => page.appendChild(row(it)));
   requestAnimationFrame(() => page.querySelectorAll('.pad-item').forEach(r => r._fit && r._fit()));
   if (!open.length && !pending.length) { const e = document.createElement('div'); e.className = 'pad-empty'; e.textContent = 'הלשונית ריקה. הקש על המיקרופון ודבר — זה ייכנס לכאן.'; page.appendChild(e); }
-  if (open.length) { const h = document.createElement('div'); h.className = 'pad-hint'; h.textContent = 'לחיצה ארוכה — אפשרויות · החלקה הצידה — מחיקה'; page.appendChild(h); }
+  if (open.length) { const h = document.createElement('div'); h.className = 'pad-hint'; h.textContent = 'לחיצה ארוכה על פריט או על לשונית — אפשרויות · החלקה הצידה — מחיקה'; page.appendChild(h); }
   $('pad-mic').style.background = '';
   $('pad-mic-label').textContent = `הקלטה ל״${padLeaf(tab.name)}״`;
 }
+
+/** לחיצה ארוכה על כפתור (לשונית/מחיצה) — בלי להפעיל גם את הלחיצה הרגילה. */
+function onLongPress(el, fn) {
+  let t = null, fired = false, x0 = 0, y0 = 0;
+  el.addEventListener('pointerdown', (e) => { fired = false; x0 = e.clientX; y0 = e.clientY; clearTimeout(t); t = setTimeout(() => { fired = true; try { navigator.vibrate && navigator.vibrate(12); } catch { } fn(); }, 480); });
+  el.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - x0) > 8 || Math.abs(e.clientY - y0) > 8) clearTimeout(t); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, () => clearTimeout(t));
+  el.addEventListener('click', (e) => { if (fired) { e.stopImmediatePropagation(); e.preventDefault(); fired = false; } }, true);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+padS.fromPage = false;
 
 /** שורת המחיצות בראש הדף (רק בתוך לשונית ראשית שיש לה תת-לשוניות). */
 function padRenderDividers(g) {
@@ -825,8 +847,13 @@ function padRenderDividers(g) {
     b.innerHTML = `<svg aria-hidden="true"><path/></svg><span>${esc(padLeaf(key))}</span>`;
     b.setAttribute('aria-pressed', key === padS.cur);
     b.onclick = () => { padS.cur = key; setPref('padTab', key).catch(() => { }); renderPad(false); };
+    onLongPress(b, () => { padS.fromPage = true; padTabActions(key); });
     row.appendChild(b);
   });
+  const add = document.createElement('button'); add.className = 'dv-add'; add.setAttribute('aria-label', `תת-לשונית חדשה ב"${g}"`);
+  add.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+  add.onclick = () => { padS.fromPage = true; padQuickAdd(g); };
+  row.appendChild(add);
   // צורות המחיצות לפי הרוחב האמיתי: לוכסן קבוע בצד הפנימי; הפעילה — מקבילית
   requestAnimationFrame(() => {
     const S = 14;
@@ -1091,6 +1118,7 @@ const ICON_GROUP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v
 const ICON_SEND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>';
 
 function padManage() {
+  if (padS.fromPage) { padS.fromPage = false; closeSheet(); renderPad(false); return; }
   const body = openSheet(`<div class="sh-title"><span>הלשוניות שלי</span><button class="link-btn" id="pm-done">סיום</button></div>
     <div class="pm-help">הקשה על לשונית — כל האפשרויות שלה (שם, צבע, העברה, מחיקה) · ⋮⋮ — גרירה לסידור</div>
     <div id="pm-list" class="pm-list"></div>
@@ -1162,6 +1190,28 @@ let padBusyNow = false;
 function padBusy(msg) { padBusyNow = true; openSheet(`<div class="sh-busy"><div class="spinner" aria-hidden="true"></div><div>${esc(msg)}</div></div>`); }
 function padIdle() { padBusyNow = false; }
 
+/** הוספה מהירה של תת-לשונית — רק שם. */
+function padQuickAdd(g) {
+  const body = openSheet(`<div class="sh-title"><span>תת-לשונית חדשה ב"${esc(g)}"</span></div>
+    <input id="qa-name" placeholder="שם (מילה או שתיים)" maxlength="30">
+    <div class="sh-row"><button class="btn primary" id="qa-ok">הוספה</button><button class="btn ghost" id="qa-cancel">ביטול</button></div>`);
+  const inp = body.querySelector('#qa-name');
+  setTimeout(() => inp.focus(), 50);
+  body.querySelector('#qa-cancel').onclick = () => { padS.fromPage = false; closeSheet(); };
+  const ok = async () => {
+    const name = safeName(inp.value).replace(/^_+/, '');
+    if (!name) { toast('חסר שם'); return; }
+    const key = g + '/' + name;
+    if (padS.tabs.some(x => x.name === key)) { toast('כבר יש תת-לשונית בשם הזה'); return; }
+    const nt = { name: key, color: (padS.groups[g] || {}).color || 'purple', order: padS.tabs.filter(x => padGroupOf(x.name) === g).length + 1, items: [], other: [] };
+    padS.tabs.push(nt); padS.cur = key; padCommit(); padS.fromPage = false; closeSheet(); renderPad(false);
+    try { await writeNote(padPath(key), serializePad(nt)); setPref('padTab', key).catch(() => { }); }
+    catch (e) { toast('לא נשמר: ' + e.message, 5000); padS.tabs = padS.tabs.filter(x => x !== nt); padCommit(); renderPad(false); }
+  };
+  body.querySelector('#qa-ok').onclick = ok;
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+}
+
 /** תפריט פעולות ברור ללשונית (רגילה או תת-לשונית). */
 function padTabActions(key) {
   const t = padS.tabs.find(x => x.name === key); if (!t) return;
@@ -1180,7 +1230,7 @@ function padTabActions(key) {
   const body = openSheet(`<div class="sh-title"><span>${esc(leaf)}</span><button class="link-btn" id="pa-back">חזרה</button></div>
     ${g ? `<div class="pm-help">תת-לשונית בתוך "${esc(g)}"</div>` : ''}
     ${acts.map(([k, ic, l]) => `<button class="sh-act${k === 'del' ? ' danger' : ''}" data-a="${k}">${ic}${esc(l)}</button>`).join('')}`);
-  body.querySelector('#pa-back').onclick = () => padManage();
+  body.querySelector('#pa-back').onclick = () => padS.fromPage ? (closeSheet(), padS.fromPage = false) : padManage();
   body.querySelectorAll('.sh-act').forEach(b => b.onclick = async () => {
     const a = b.dataset.a;
     try {
@@ -1192,15 +1242,15 @@ function padTabActions(key) {
         padBusy(`מוציא את "${leaf}"…`);
         await padMoveTab(key, leaf, (tb) => { tb.color = (padS.groups[g] || {}).color || tb.color; tb.order = padS.top.length + 1; });
         await padCleanEmptyGroup(g);
-        await padLoad(); padIdle(); padManage(); renderPad(false); toast(`"${leaf}" היא עכשיו לשונית ראשית`); return;
+        padCommit(); padIdle(); padManage(); renderPad(false); toast(`"${leaf}" היא עכשיו לשונית ראשית`); return;
       }
       if (a === 'into') return padPickGroup(key);
       if (a === 'group') {
         if (padS.groups[leaf]) { toast('כבר יש לשונית ראשית בשם הזה', 3500); return; }
         padBusy('רגע…');
-        await padWriteGroupMeta(leaf, { color: t.color, order: t.order });
-        await padMoveTab(key, leaf + '/כללי', (tb) => { tb.order = 1; });
-        await padLoad(); padIdle(); toast(`"${leaf}" יכולה עכשיו להכיל תת-לשוניות. הפריטים שהיו בה נמצאים בתת-לשונית "כללי".`, 5000);
+        const had = t.items.some(i => !i.done);
+        await padMakeGroup(key);
+        padCommit(); padIdle(); toast(had ? `"${leaf}" יכולה עכשיו להכיל תת-לשוניות. הפריטים שהיו בה נמצאים בתת-לשונית "כללי".` : `"${leaf}" יכולה עכשיו להכיל תת-לשוניות`, 4500);
         return padTabEditor(null, leaf);
       }
     } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); }
@@ -1228,7 +1278,7 @@ function padPickGroup(key) {
     try {
       await padMoveTab(key, nk, (tb) => { tb.order = padS.tabs.filter(x => padGroupOf(x.name) === g).length + 1; });
       if (g0) await padCleanEmptyGroup(g0);
-      await padLoad(); padIdle(); padManage(); renderPad(false); toast(`"${leaf}" עברה לתוך "${g}"`);
+      padCommit(); padIdle(); padManage(); renderPad(false); toast(`"${leaf}" עברה לתוך "${g}"`);
     } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); }
   };
   body.querySelectorAll('.sh-act').forEach(b => b.onclick = async () => {
@@ -1237,10 +1287,7 @@ function padPickGroup(key) {
       const n = plains[+b.dataset.p], t = padS.tabs.find(x => x.name === n);
       padBusy(`מכין את "${n}" לקבל תת-לשוניות…`);
       try {
-        await padWriteGroupMeta(n, { color: t.color, order: t.order });
-        padS.groups[n] = { color: t.color, order: t.order };
-        await padMoveTab(n, n + '/כללי', (tb) => { tb.order = 1; });
-        t.name = n + '/כללי';
+        await padMakeGroup(n);
       } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); return; }
       return go(n);
     }
@@ -1268,7 +1315,7 @@ function padGroupActions(g) {
     <button class="sh-act" data-a="add">${ICON_PLUS}תת-לשונית חדשה</button>
     <button class="sh-act" data-a="split">${ICON_OUT}פירוק — כל התת-לשוניות יהפכו ללשוניות ראשיות רגילות</button>
     <button class="sh-act danger" data-a="del">${ICON_TRASH}מחיקת "${esc(g)}" עם כל התת-לשוניות שבה</button>`);
-  body.querySelector('#ga-back').onclick = () => padManage();
+  body.querySelector('#ga-back').onclick = () => padS.fromPage ? (closeSheet(), padS.fromPage = false) : padManage();
   body.querySelectorAll('.sh-act').forEach(b => b.onclick = () => {
     const a = b.dataset.a;
     if (a === 'edit') return padGroupEditor(g);
@@ -1285,9 +1332,10 @@ async function padDeleteTab(key) {
   padBusy('מוחק…');
   try {
     await Vault.deleteFile({ path: padPath(key) });
-    if (padS.cur === key) padS.cur = null;
+    padS.tabs = padS.tabs.filter(x => x.name !== key);
+    if (padS.cur === key) padS.cur = (padS.tabs.find(x => padGroupOf(x.name) === padGroupOf(key) && padGroupOf(key)) || padS.tabs[0] || {}).name || null;
     await padCleanEmptyGroup(padGroupOf(key));
-    await padLoad(); padIdle(); padManage(); renderPad(false); toast('הלשונית נמחקה');
+    padCommit(); padIdle(); padManage(); renderPad(false); toast('הלשונית נמחקה');
   } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); }
 }
 async function padDeleteGroup(g) {
@@ -1297,9 +1345,10 @@ async function padDeleteGroup(g) {
   padBusy('מוחק…');
   try {
     await Vault.deleteFile({ path: `${PAD_DIR}/${g}` });
-    if (padGroupOf(padS.cur) === g) padS.cur = null;
+    padS.tabs = padS.tabs.filter(x => padGroupOf(x.name) !== g);
+    if (padGroupOf(padS.cur) === g) padS.cur = (padS.tabs[0] || {}).name || null;
     delete padS.groups[g];
-    await padLoad(); padIdle(); padManage(); renderPad(false); toast(`"${g}" נמחקה`);
+    padCommit(); padIdle(); padManage(); renderPad(false); toast(`"${g}" נמחקה`);
   } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); }
 }
 async function padSplitGroup(g) {
@@ -1315,14 +1364,13 @@ async function padSplitGroup(g) {
     for (const t of kids) await padMoveTab(t.name, outName(t), (tb) => { tb.color = color; tb.order = k++; });
     await Vault.deleteFile({ path: `${PAD_DIR}/${g}` }).catch(() => { });
     delete padS.groups[g];
-    await padLoad(); padIdle(); padManage(); renderPad(false); toast(`"${g}" פורקה`);
+    padCommit(); padIdle(); padManage(); renderPad(false); toast(`"${g}" פורקה`);
   } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); }
 }
 /** לשונית ראשית שלא נשארו בה תת-לשוניות — נמחקת. */
 async function padCleanEmptyGroup(g) {
   if (!g) return;
-  const left = (await listNotes(`${PAD_DIR}/${g}`)).filter(f => !f.path.split('/').pop().startsWith('_'));
-  if (!left.length) { await Vault.deleteFile({ path: `${PAD_DIR}/${g}` }).catch(() => { }); delete padS.groups[g]; }
+  if (!padS.tabs.some(t => padGroupOf(t.name) === g)) { await Vault.deleteFile({ path: `${PAD_DIR}/${g}` }).catch(() => { }); delete padS.groups[g]; }
 }
 
 /** גרירה אנכית של שורה בעזרת הידית (מגע ועכבר). */
@@ -1346,11 +1394,22 @@ function dragRow(handle, row, list, onDone) {
 
 /** מעביר קובץ לשונית למפתח חדש (שם/לשונית ראשית אחרת). */
 async function padMoveTab(oldKey, newKey, mutate) {
-  const tab = parsePad(await readNote(padPath(oldKey)), oldKey);
+  // מה שכבר נטען מהכספת בפתיחה הזו — משתמשים בו ולא קוראים שוב (כל קריאה בטלפון איטית)
+  const mem = padS.tabs.find(t => t.name === oldKey);
+  const tab = (mem && padS.loaded) ? { ...mem, items: mem.items.map(i => ({ ...i })), other: mem.other || [] } : parsePad(await readNote(padPath(oldKey)), oldKey);
   if (mutate) mutate(tab);
+  tab.name = newKey;
   await writeNote(padPath(newKey), serializePad(tab));
   if (newKey !== oldKey) await Vault.deleteFile({ path: padPath(oldKey) });
-  if (padS.cur === oldKey) { padS.cur = newKey; await setPref('padTab', newKey); }
+  if (mem) Object.assign(mem, tab); else padS.tabs.push(tab);
+  if (padS.cur === oldKey) { padS.cur = newKey; setPref('padTab', newKey).catch(() => { }); }
+}
+/** הופך לשונית רגילה לראשית. הפריטים שהיו בה עוברים ל"כללי" — רק אם היו בה פריטים. */
+async function padMakeGroup(n) {
+  const t = padS.tabs.find(x => x.name === n); if (!t) return;
+  await padWriteGroupMeta(n, { color: t.color, order: t.order });
+  if (t.items.some(i => !i.done)) await padMoveTab(n, n + '/כללי', (tb) => { tb.order = 1; });
+  else { await Vault.deleteFile({ path: padPath(n) }); padS.tabs = padS.tabs.filter(x => x !== t); }
 }
 
 function padTabEditor(t, presetParent) {
@@ -1389,16 +1448,18 @@ function padTabEditor(t, presetParent) {
       if (parent) { const m = padS.groups[parent]; if (m.color !== color) { m.color = color; await padWriteGroupMeta(parent, m); } }
       const kidsOrder = parent ? padS.tabs.filter(x => padGroupOf(x.name) === parent).length + 1 : padS.top.length + 1;
       if (isNew) {
-        await writeNote(padPath(key), serializePad({ name: key, color, order: kidsOrder, items: [], other: [] }));
-        padS.cur = key; await setPref('padTab', key);
+        const nt = { name: key, color, order: kidsOrder, items: [], other: [] };
+        await writeNote(padPath(key), serializePad(nt));
+        padS.tabs.push(nt);
+        padS.cur = key; setPref('padTab', key).catch(() => { });
       } else {
         const moving = padGroupOf(t.name) !== (parent || null);
         await padMoveTab(t.name, key, (tb) => { if (!parent) tb.color = color; if (moving) tb.order = kidsOrder; });
         // לשונית ראשית שהתרוקנה — מוחקים את התיקייה שלה
         const oldG = padGroupOf(t.name);
-        if (oldG && oldG !== parent && !padS.tabs.some(x => x !== t && padGroupOf(x.name) === oldG)) { await Vault.deleteFile({ path: `${PAD_DIR}/${oldG}` }).catch(() => { }); delete padS.groups[oldG]; }
+        if (oldG && oldG !== parent) await padCleanEmptyGroup(oldG);
       }
-      await padLoad(); padManage(); renderPad(false);
+      padCommit(); padManage(); renderPad(false);
     } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
   };
 
@@ -1425,9 +1486,10 @@ function padGroupEditor(g) {
         await padWriteGroupMeta(name, { color, order: m.order });
         for (const t of kids) await padMoveTab(t.name, name + '/' + padLeaf(t.name));
         await Vault.deleteFile({ path: `${PAD_DIR}/${g}` }).catch(() => { });
+        delete padS.groups[g];
         try { const v = localStorage.getItem('mb_padsub_' + g); if (v) localStorage.setItem('mb_padsub_' + name, name + '/' + padLeaf(v)); } catch { }
       } else if (color !== m.color) await padWriteGroupMeta(g, { color, order: m.order });
-      await padLoad(); padManage(); renderPad(false);
+      padCommit(); padManage(); renderPad(false);
     } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
   };
 }
@@ -2515,7 +2577,7 @@ function wire() {
   $('rec-bold').onclick = () => { try { document.execCommand('bold'); } catch { } };
   $('fmt-done').onclick = () => { if (document.activeElement) document.activeElement.blur(); };
   $('btn-pad-hagigit').onclick = async () => { await renderHome(); show('home'); };
-  $('btn-pad-manage').onclick = padManage;
+  $('btn-pad-manage').onclick = () => { padS.fromPage = false; padManage(); };
   $('btn-to-pad').onclick = openPad;
   $('pad-sheet-scrim').onclick = () => { closeSheet(); renderPad(); };
   $('start-screen').onchange = async (ev) => { state.padHome = ev.target.value; await setPref('padHome', state.padHome); try { localStorage.setItem('mb_padHome', state.padHome); } catch { } $('btn-to-pad').classList.toggle('hidden', !padEnabled()); toast(padEnabled() ? 'הגיגית תיפתח בפנקס' : 'הגיגית תיפתח במסך ההערות, כמו קודם'); };
