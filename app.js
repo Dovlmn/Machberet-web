@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.5';
+const WEB_VERSION = '2026-12-16.6';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -1204,8 +1204,11 @@ function padTabActions(key) {
 function padPickGroup(key) {
   const g0 = padGroupOf(key), leaf = padLeaf(key);
   const groups = Object.keys(padS.groups).filter(x => x !== g0);
+  // גם לשונית רגילה יכולה לשמש יעד: היא תהפוך ללשונית ראשית, והפריטים שלה יעברו לתת-לשונית "כללי"
+  const plains = padS.tabs.filter(t => !padGroupOf(t.name) && t.name !== key).map(t => t.name);
   const body = openSheet(`<div class="sh-title"><span>להכניס את "${esc(leaf)}" לתוך…</span><button class="link-btn" id="pp-back">חזרה</button></div>
     ${groups.map((g, i) => `<button class="sh-act" data-i="${i}"><span class="sh-dot" style="background:${(PAD_COLORS[(padS.groups[g] || {}).color] || PAD_COLORS.purple).dot}"></span>${esc(g)}</button>`).join('')}
+    ${plains.map((n, i) => `<button class="sh-act" data-p="${i}"><span class="sh-dot" style="background:${padColorOf(n).dot}"></span>${esc(n)}<span class="sh-hint">הפריטים שלה יעברו ל"כללי"</span></button>`).join('')}
     <button class="sh-act" data-i="new">${ICON_PLUS}לשונית ראשית חדשה…</button>
     <input id="pp-new" class="hidden" placeholder="שם הלשונית הראשית החדשה" maxlength="30">
     <button class="btn primary hidden" id="pp-new-ok">יצירה והכנסה</button>
@@ -1220,7 +1223,17 @@ function padPickGroup(key) {
       await padLoad(); padManage(); renderPad(false); toast(`"${leaf}" עברה לתוך "${g}"`);
     } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
   };
-  body.querySelectorAll('.sh-act').forEach(b => b.onclick = () => {
+  body.querySelectorAll('.sh-act').forEach(b => b.onclick = async () => {
+    if (b.dataset.p !== undefined) {
+      const n = plains[+b.dataset.p], t = padS.tabs.find(x => x.name === n);
+      try {
+        await padWriteGroupMeta(n, { color: t.color, order: t.order });
+        padS.groups[n] = { color: t.color, order: t.order };
+        await padMoveTab(n, n + '/כללי', (tb) => { tb.order = 1; });
+        await padLoad();
+      } catch (e) { toast('לא הצליח: ' + e.message, 4000); return; }
+      return go(n);
+    }
     if (b.dataset.i === 'new') { body.querySelector('#pp-new').classList.remove('hidden'); body.querySelector('#pp-new-ok').classList.remove('hidden'); body.querySelector('#pp-new').focus(); return; }
     go(groups[+b.dataset.i]);
   });
