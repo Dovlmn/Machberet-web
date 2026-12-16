@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-15.1';
+const WEB_VERSION = '2026-12-16.1';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -622,6 +622,7 @@ async function padLoad() {
   }
   tabs.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'he'));
   padS.tabs = tabs;
+  try { localStorage.setItem('mb_pad', JSON.stringify({ cur: padS.cur, tabs: tabs.map(t => ({ name: t.name, color: t.color, order: t.order, items: t.items.filter(i => !i.done) })) })); } catch { }
   if (!padS.cur || !tabs.some(t => t.name === padS.cur)) {
     const last = await getPref('padTab');
     padS.cur = tabs.some(t => t.name === last) ? last : (tabs[0] ? tabs[0].name : null);
@@ -654,10 +655,20 @@ let padGen = 0;
 async function renderPad(reload = true) {
   if (padEditing && document.activeElement === padEditing) return; // לא לדרוס עריכה פתוחה
   if ($('pad-page').classList.contains('reorder')) return;
+  // פתיחה מהירה: מציירים מיד את מה שנשמר בפעם הקודמת, ואז קוראים מהכספת (איטי) ומעדכנים
+  if (reload && !padS.tabs.length && !padS.fromCache) {
+    try {
+      const c = JSON.parse(localStorage.getItem('mb_pad') || 'null');
+      if (c && c.tabs && c.tabs.length) { padS.tabs = c.tabs.map(t => ({ ...t, other: [] })); padS.cur = padS.cur || c.cur || c.tabs[0].name; padS.fromCache = true; await renderPad(false); }
+    } catch { }
+  }
   const gen = ++padGen;
-  if (!(await vaultReady())) { $('pad-page').innerHTML = '<div class="pad-empty">כדי להתחיל, בחר את תיקיית הכספת בהגדרות.</div>'; return; }
-  if (reload) { try { await padLoad(); } catch (e) { toast('הפנקס: ' + e.message, 4000); } }
-  if (gen !== padGen) return;
+  if (reload) {
+    if (!(await vaultReady())) { $('pad-page').innerHTML = '<div class="pad-empty">כדי להתחיל, בחר את תיקיית הכספת בהגדרות.</div>'; return; }
+    try { padS.loading = padS.loading || padLoad().finally(() => { padS.loading = null; }); await padS.loading; } catch (e) { toast('הפנקס: ' + e.message, 4000); }
+    if (gen !== padGen) return;
+    if (padEditing && document.activeElement === padEditing) return;
+  }
   const tabsBox = $('pad-tabs'); tabsBox.innerHTML = '';
   for (const t of padS.tabs) {
     const c = PAD_COLORS[t.color] || PAD_COLORS.blue;
@@ -2126,7 +2137,7 @@ function wire() {
   $('btn-pad-manage').onclick = padManage;
   $('btn-to-pad').onclick = openPad;
   $('pad-sheet-scrim').onclick = () => { closeSheet(); renderPad(); };
-  $('start-screen').onchange = async (ev) => { state.padHome = ev.target.value; await setPref('padHome', state.padHome); $('btn-to-pad').classList.toggle('hidden', !padEnabled()); toast(padEnabled() ? 'הגיגית תיפתח בפנקס' : 'הגיגית תיפתח במסך ההערות, כמו קודם'); };
+  $('start-screen').onchange = async (ev) => { state.padHome = ev.target.value; await setPref('padHome', state.padHome); try { localStorage.setItem('mb_padHome', state.padHome); } catch { } $('btn-to-pad').classList.toggle('hidden', !padEnabled()); toast(padEnabled() ? 'הגיגית תיפתח בפנקס' : 'הגיגית תיפתח במסך ההערות, כמו קודם'); };
   $('btn-rec-stop').onclick = () => stopRecording(false);
   $('btn-rec-cancel').onclick = () => stopRecording(true);
   $('btn-settings').onclick = openSettings;
@@ -2237,6 +2248,8 @@ function withTimeout(p, ms, label) {
 }
 
 async function init() {
+  // הפנקס מופיע מיד (מהמטמון), לפני כל שאר האתחול
+  try { if (localStorage.getItem('mb_padHome') !== 'off' && document.querySelector('.screen.active')?.id === 'home') { state.padHome = 'on'; show('pad'); renderPad().catch(() => { }); } } catch { }
   // קודם מחברים את הכפתורים — כדי שהממשק יגיב גם אם משהו אחר נתקע
   try { wire(); } catch (e) { showError('חיבור כפתורים', e); }
   $('drawer-empty').classList.remove('hidden');
@@ -2253,11 +2266,12 @@ async function init() {
       if (n) toast(n === 1 ? 'הערה אחת הועברה מהגינה לזמני' : `${n} הערות הועברו מהגינה לזמני`, 4000);
     }
   } catch { }
-  try { state.padHome = (await getPref('padHome')) || 'on'; } catch { state.padHome = 'on'; }
+  try { state.padHome = (await getPref('padHome')) || 'on'; localStorage.setItem('mb_padHome', state.padHome); } catch { state.padHome = 'on'; }
   try { await withTimeout(renderHome(), 8000, 'מסך הבית'); } catch (e) { showError('מסך הבית', e); }
   $('btn-to-pad').classList.toggle('hidden', !padEnabled());
   // אם בינתיים נפתחה הקלטה מהווידג'ט (או מסך אחר) — לא לדרוס אותה בפנקס
-  if (padEnabled()) { if (document.querySelector('.screen.active')?.id === 'home') show('pad'); renderPad().catch(e => showError('פנקס', e)); }
+  if (padEnabled()) { if (document.querySelector('.screen.active')?.id === 'home') { show('pad'); renderPad().catch(e => showError('פנקס', e)); } }
+  else if (document.querySelector('.screen.active')?.id === 'pad') show('home');
   setupReminders().catch(() => { });
   processPending();
   try { const l = await withTimeout(AppP.getLaunchUrl(), 3000, 'קישור'); if (l && l.url) handleUrl(l.url); } catch { }
