@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.9';
+const WEB_VERSION = '2026-12-16.10';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -1916,6 +1916,7 @@ async function setupReminders() {
       await Notif.createChannel({ id: 'confirm', name: 'אישור תזכורת', description: 'הודעה שקטה שהתזכורת נקבעה', importance: 2, visibility: 1, vibration: false });
     } catch { }
     if (p.display === 'granted') await scheduleWeeklyReview().catch(() => { });
+    if (p.display === 'granted') await rescheduleReminders().catch(() => { });
     return p.display === 'granted';
   })().catch((e) => { remReady = null; throw e; });
   return remReady;
@@ -1995,6 +1996,23 @@ function openSnoozeScreen() {
   const t = new Date(at2100(1));
   $('snooze-date').value = isoDate(t); $('snooze-time').value = '21:00';
   show('snooze');
+}
+
+/** אנדרואיד מוחק תזכורות מתוזמנות כשמעדכנים את האפליקציה (התקנת APK חדש), וכשהיא נעצרת בכוח.
+ *  לכן בכל פתיחה קובעים מחדש את כל התזכורות העתידיות — אותו מזהה, כך שאין כפילויות. */
+async function rescheduleReminders() {
+  const list = await readJSON('reminders');
+  const future = list.filter(r => r.at > Date.now() + 5000);
+  for (const r of future) await scheduleReminder(r).catch(() => { });
+  // תזכורת שהמועד שלה עבר בזמן שלא הייתה קבועה — מודיעים עליה עכשיו, פעם אחת
+  const missed = list.filter(r => r.at <= Date.now() && r.at > Date.now() - 12 * 3600e3 && !r.checked);
+  for (const r of missed) {
+    let pending = false;
+    try { pending = ((await Notif.getDeliveredNotifications()).notifications || []).some(n => n.id === r.notifId); } catch { }
+    if (!pending) await Notif.schedule({ notifications: [{ id: (r.notifId + 7) % 2000000000, title: '⏰ ' + r.title, body: 'תזכורת שלא הגיעה בזמן (' + reminderWhen(r.at) + ')', channelId: 'reminders', smallIcon: 'ic_stat_hagigit', iconColor: '#4886D8' }] }).catch(() => { });
+    r.checked = true;
+  }
+  if (missed.length) await writeJSON('reminders', list);
 }
 
 async function scheduleReminder(r) {
