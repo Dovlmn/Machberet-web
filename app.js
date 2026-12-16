@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.6';
+const WEB_VERSION = '2026-12-16.7';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -1157,6 +1157,11 @@ function padManage() {
   }
 }
 
+/** פעולות על קבצי הכספת איטיות בטלפון — מראים מיד שמשהו קורה, וחוסמים לחיצה כפולה. */
+let padBusyNow = false;
+function padBusy(msg) { padBusyNow = true; openSheet(`<div class="sh-busy"><div class="spinner" aria-hidden="true"></div><div>${esc(msg)}</div></div>`); }
+function padIdle() { padBusyNow = false; }
+
 /** תפריט פעולות ברור ללשונית (רגילה או תת-לשונית). */
 function padTabActions(key) {
   const t = padS.tabs.find(x => x.name === key); if (!t) return;
@@ -1184,19 +1189,21 @@ function padTabActions(key) {
       if (a === 'del') return padDeleteTab(key);
       if (a === 'out') {
         if (padS.tabs.some(x => x.name === leaf) || padS.groups[leaf]) { toast(`כבר יש לשונית ראשית בשם "${leaf}"`, 3500); return; }
+        padBusy(`מוציא את "${leaf}"…`);
         await padMoveTab(key, leaf, (tb) => { tb.color = (padS.groups[g] || {}).color || tb.color; tb.order = padS.top.length + 1; });
         await padCleanEmptyGroup(g);
-        await padLoad(); padManage(); renderPad(false); toast(`"${leaf}" היא עכשיו לשונית ראשית`); return;
+        await padLoad(); padIdle(); padManage(); renderPad(false); toast(`"${leaf}" היא עכשיו לשונית ראשית`); return;
       }
       if (a === 'into') return padPickGroup(key);
       if (a === 'group') {
         if (padS.groups[leaf]) { toast('כבר יש לשונית ראשית בשם הזה', 3500); return; }
+        padBusy('רגע…');
         await padWriteGroupMeta(leaf, { color: t.color, order: t.order });
         await padMoveTab(key, leaf + '/כללי', (tb) => { tb.order = 1; });
-        await padLoad(); toast(`"${leaf}" יכולה עכשיו להכיל תת-לשוניות. הפריטים שהיו בה נמצאים בתת-לשונית "כללי".`, 5000);
+        await padLoad(); padIdle(); toast(`"${leaf}" יכולה עכשיו להכיל תת-לשוניות. הפריטים שהיו בה נמצאים בתת-לשונית "כללי".`, 5000);
         return padTabEditor(null, leaf);
       }
-    } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+    } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); }
   });
 }
 
@@ -1216,22 +1223,25 @@ function padPickGroup(key) {
   body.querySelector('#pp-back').onclick = () => padTabActions(key);
   const go = async (g) => {
     const nk = g + '/' + leaf;
-    if (padS.tabs.some(x => x.name === nk)) { toast(`כבר יש ב"${g}" תת-לשונית בשם "${leaf}"`, 3500); return; }
+    if (padS.tabs.some(x => x.name === nk)) { toast(`כבר יש ב"${g}" תת-לשונית בשם "${leaf}"`, 3500); padIdle(); return; }
+    padBusy(`מעביר את "${leaf}" לתוך "${g}"…`);
     try {
       await padMoveTab(key, nk, (tb) => { tb.order = padS.tabs.filter(x => padGroupOf(x.name) === g).length + 1; });
       if (g0) await padCleanEmptyGroup(g0);
-      await padLoad(); padManage(); renderPad(false); toast(`"${leaf}" עברה לתוך "${g}"`);
-    } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+      await padLoad(); padIdle(); padManage(); renderPad(false); toast(`"${leaf}" עברה לתוך "${g}"`);
+    } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); }
   };
   body.querySelectorAll('.sh-act').forEach(b => b.onclick = async () => {
+    if (padBusyNow) return;
     if (b.dataset.p !== undefined) {
       const n = plains[+b.dataset.p], t = padS.tabs.find(x => x.name === n);
+      padBusy(`מכין את "${n}" לקבל תת-לשוניות…`);
       try {
         await padWriteGroupMeta(n, { color: t.color, order: t.order });
         padS.groups[n] = { color: t.color, order: t.order };
         await padMoveTab(n, n + '/כללי', (tb) => { tb.order = 1; });
-        await padLoad();
-      } catch (e) { toast('לא הצליח: ' + e.message, 4000); return; }
+        t.name = n + '/כללי';
+      } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); return; }
       return go(n);
     }
     if (b.dataset.i === 'new') { body.querySelector('#pp-new').classList.remove('hidden'); body.querySelector('#pp-new-ok').classList.remove('hidden'); body.querySelector('#pp-new').focus(); return; }
@@ -1241,6 +1251,7 @@ function padPickGroup(key) {
     const g = safeName(body.querySelector('#pp-new').value).replace(/^_+/, '');
     if (!g) { toast('חסר שם'); return; }
     if (g === leaf && !g0) { /* הלשונית עצמה הופכת לראשית — כמו "הוספת תת-לשוניות" */ }
+    if (padBusyNow) return;
     if (padS.groups[g] || (padS.tabs.some(x => x.name === g) && g !== key)) { toast('כבר יש לשונית בשם הזה', 3500); return; }
     const t = padS.tabs.find(x => x.name === key);
     await padWriteGroupMeta(g, { color: (t && t.color) || 'purple', order: padS.top.length + 1 });
@@ -1271,29 +1282,32 @@ async function padDeleteTab(key) {
   const t = padS.tabs.find(x => x.name === key); if (!t) return;
   const n = t.items.filter(i => !i.done).length, leaf = padLeaf(key);
   if (!confirm(n ? `בלשונית "${leaf}" יש ${n} פריטים. למחוק אותה יחד איתם?` : `למחוק את הלשונית "${leaf}"?`)) return;
+  padBusy('מוחק…');
   try {
     await Vault.deleteFile({ path: padPath(key) });
     if (padS.cur === key) padS.cur = null;
     await padCleanEmptyGroup(padGroupOf(key));
-    await padLoad(); padManage(); renderPad(false); toast('הלשונית נמחקה');
-  } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+    await padLoad(); padIdle(); padManage(); renderPad(false); toast('הלשונית נמחקה');
+  } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); }
 }
 async function padDeleteGroup(g) {
   const kids = padS.tabs.filter(t => padGroupOf(t.name) === g);
   const n = kids.reduce((s, t) => s + t.items.filter(i => !i.done).length, 0);
   if (!confirm(`למחוק את "${g}" עם ${kids.length} התת-לשוניות שבה${n ? ` ו-${n} הפריטים שבהן` : ''}? אי אפשר לבטל.`)) return;
+  padBusy('מוחק…');
   try {
     await Vault.deleteFile({ path: `${PAD_DIR}/${g}` });
     if (padGroupOf(padS.cur) === g) padS.cur = null;
     delete padS.groups[g];
-    await padLoad(); padManage(); renderPad(false); toast(`"${g}" נמחקה`);
-  } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+    await padLoad(); padIdle(); padManage(); renderPad(false); toast(`"${g}" נמחקה`);
+  } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); }
 }
 async function padSplitGroup(g) {
   const kids = padS.tabs.filter(t => padGroupOf(t.name) === g);
   if (!confirm(`לפרק את "${g}"? התת-לשוניות שלה יישארו, כלשוניות ראשיות רגילות.`)) return;
   const outName = (t) => padLeaf(t.name) === 'כללי' ? g : padLeaf(t.name); // "כללי" חוזרת להיות הלשונית המקורית
   for (const t of kids) { const leaf = outName(t); if (padS.tabs.some(x => x.name === leaf) || (leaf !== g && padS.groups[leaf])) { toast(`כבר יש לשונית בשם "${leaf}" — לא פירקתי`, 4000); return; } }
+  padBusy(`מפרק את "${g}"…`);
   try {
     const color = (padS.groups[g] || {}).color || 'purple';
     let k = padS.top.length + 1;
@@ -1301,8 +1315,8 @@ async function padSplitGroup(g) {
     for (const t of kids) await padMoveTab(t.name, outName(t), (tb) => { tb.color = color; tb.order = k++; });
     await Vault.deleteFile({ path: `${PAD_DIR}/${g}` }).catch(() => { });
     delete padS.groups[g];
-    await padLoad(); padManage(); renderPad(false); toast(`"${g}" פורקה`);
-  } catch (e) { toast('לא הצליח: ' + e.message, 4000); }
+    await padLoad(); padIdle(); padManage(); renderPad(false); toast(`"${g}" פורקה`);
+  } catch (e) { padIdle(); toast('לא הצליח: ' + e.message, 5000); padManage(); }
 }
 /** לשונית ראשית שלא נשארו בה תת-לשוניות — נמחקת. */
 async function padCleanEmptyGroup(g) {

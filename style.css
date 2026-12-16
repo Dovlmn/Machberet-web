@@ -395,3 +395,7 @@ input, select, textarea { border: 0; border-radius: 4px; }
 .pm-addkid svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 #pp-new { margin: 4px 0; }
 .sh-act { height: auto; min-height: 52px; padding-top: 8px; padding-bottom: 8px; line-height: 1.35; }
+
+.sh-busy { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 34px 10px 40px; font-size: 15px; color: #3E444B; text-align: center; }
+.sh-busy .spinner { width: 30px; height: 30px; }
+.sh-busy .spinner { border-color: #E6EFFB; border-top-color: #2563B6; }
