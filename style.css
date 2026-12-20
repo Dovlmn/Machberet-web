@@ -403,3 +403,10 @@ input, select, textarea { border: 0; border-radius: 4px; }
 .dv-add { flex: 0 0 auto; width: 26px; height: 26px; margin: 0 6px 5px 4px; border-radius: 50%; border: 1px solid rgba(255,255,255,.6); background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; padding: 0; }
 .dv-add svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
 .pad-tab, .dv { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+
+/* כתיבה ארוכה: הכפתורים תמיד למעלה וגלויים, והתיבה נגללת בתוכה */
+#recording.kbd .rec-wrap { height: 100%; box-sizing: border-box; padding-bottom: 12px; overflow: hidden; }
+#recording.kbd .row.gap { order: -1; width: 100%; max-width: 640px; justify-content: flex-start; flex-shrink: 0; }
+#recording.kbd #rec-status { order: -2; }
+#recording.kbd .rec-tools { order: 0; flex-shrink: 0; }
+#recording.kbd .rec-input { order: 1; flex: 1 1 auto; min-height: 120px; max-height: none; overflow-y: auto; }

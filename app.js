@@ -1,5 +1,5 @@
 /* MACHBERET_APP — מחברת: הקלטה, עריכה ב-Claude, מגירה, אישור לכספת */
-const WEB_VERSION = '2026-12-16.11';
+const WEB_VERSION = '2026-12-20.1';
 'use strict';
 
 const Cap = window.capacitorExports || window.Capacitor;
@@ -417,6 +417,16 @@ function keyboardMode() {
   state.rec = { active: true, committed: '', partial: '', kbd: true };
   const box = $('rec-input');
   box.innerHTML = '';
+  // טקסט שנכתב ולא נשמר (יציאה, קריסה) — מוחזר לתיבה
+  try {
+    const d = JSON.parse(localStorage.getItem('mb_recdraft') || 'null');
+    if (d && d.html && Date.now() - d.t < 7 * 864e5) {
+      box.innerHTML = d.html;
+      if (d.pad && !state.recPad && padS.tabs.some(t => t.name === d.pad)) state.recPad = d.pad;
+      setTimeout(() => toast(`שוחזר טקסט שלא נשמר${d.pad ? ` (ל״${padLeaf(d.pad)}״)` : ''}`, 3500), 300);
+    }
+  } catch { }
+  box.oninput = () => { clearTimeout(box._sv); box._sv = setTimeout(() => { try { if (box.innerText.trim()) localStorage.setItem('mb_recdraft', JSON.stringify({ html: box.innerHTML, pad: state.recPad || null, t: Date.now() })); else localStorage.removeItem('mb_recdraft'); } catch { } }, 400); };
   $('recording').classList.add('kbd');
   $('recording').classList.toggle('to-pad', !!state.recPad);
   box.classList.remove('hidden');
@@ -454,6 +464,7 @@ async function stopRecording(cancel = false) {
     const box = $('rec-input');
     // לפנקס — שומרים הדגשה ושורות (markdown); להגיגית — טקסט רגיל, Claude יערוך
     const t = state.recPad ? padHtmlToMd(box) : box.innerText.replace(/\u00a0/g, ' ').trim();
+    try { localStorage.removeItem('mb_recdraft'); } catch { }
     if (cancel || !t) { show(afterRecScreen()); state.recPad = null; if (!cancel) toast('לא נכתב כלום'); return; }
     await processTranscript(t, !!state.recPad);
     return;
@@ -2591,7 +2602,11 @@ function wire() {
   $('pad-sheet-scrim').onclick = () => { closeSheet(); renderPad(); };
   $('start-screen').onchange = async (ev) => { state.padHome = ev.target.value; await setPref('padHome', state.padHome); try { localStorage.setItem('mb_padHome', state.padHome); } catch { } $('btn-to-pad').classList.toggle('hidden', !padEnabled()); toast(padEnabled() ? 'הגיגית תיפתח בפנקס' : 'הגיגית תיפתח במסך ההערות, כמו קודם'); };
   $('btn-rec-stop').onclick = () => stopRecording(false);
-  $('btn-rec-cancel').onclick = () => stopRecording(true);
+  $('btn-rec-cancel').onclick = () => {
+    const t = state.rec.kbd ? $('rec-input').innerText.trim() : '';
+    if (t.length > 40 && !confirm('לבטל ולמחוק את מה שכתבת?')) return;
+    stopRecording(true);
+  };
   $('btn-settings').onclick = openSettings;
   $('btn-review').onclick = openReview;
   $('tab-notes').onclick = () => { state.tab = 'notes'; renderHome(); };
@@ -2670,7 +2685,11 @@ function wire() {
   AppP.addListener('appUrlOpen', (e) => handleUrl(e.url));
   AppP.addListener('backButton', async () => {
     const active = document.querySelector('.screen.active')?.id;
-    if (active === 'recording') return stopRecording(true);
+    if (active === 'recording') {
+      // "חזרה" עם טקסט כתוב שומרת אותו (לא מוחקת); בלי טקסט — ביטול
+      const hasText = state.rec.kbd && $('rec-input').innerText.trim();
+      return stopRecording(!hasText);
+    }
     if (active === 'pad') { if (!$('pad-sheet').classList.contains('hidden')) { closeSheet(); renderPad(); return; } return AppP.exitApp(); }
     if (active === 'home') { if (padEnabled()) return openPad(); return AppP.exitApp(); }
     if (active === 'draft') { await saveDraft(collectDraft()).catch(() => { }); }
